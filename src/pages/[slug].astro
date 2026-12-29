@@ -414,36 +414,45 @@ const fanDestinations = destinationRows.map((row) => ({
     </script>
   )}
 
-  <script is:inline define:vars={{ linkId: link.id, subscribeEventPayload, isDemoOrPreview: isDemo || isDraftPreview }}>
-    const form = document.querySelector("#subscribeForm");
-    const status = document.querySelector("#subscribeStatus");
-    form?.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      if (isDemoOrPreview) {
-        if (status) status.textContent = "Preview mode — signups are disabled here.";
-        return;
-      }
-      if (status) status.textContent = "Saving…";
-      const email = document.querySelector("#email")?.value?.trim() ?? "";
-      const website = document.querySelector("#website")?.value ?? "";
-      try {
-        const response = await fetch("/api/subscribe", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ linkId, email, website })
-        });
-        const data = await response.json().catch(() => ({}));
-        if (response.ok && data.created && data.eventId && typeof window.fbq === "function") {
-          fbq("track", "CompleteRegistration", subscribeEventPayload, { eventID: data.eventId });
+  {!embedded && (isDemo || isDraftPreview) && (
+    <script is:inline>
+      const previewForm = document.querySelector("#subscribeForm");
+      const previewStatus = document.querySelector("#subscribeStatus");
+      previewForm?.addEventListener("submit", (event) => {
+        event.preventDefault();
+        if (previewStatus) previewStatus.textContent = "Preview mode — signups are disabled here.";
+      });
+    </script>
+  )}
+
+  {!embedded && !isDemo && !isDraftPreview && (
+    <script is:inline define:vars={{ linkId: link.id, subscribeEventPayload }}>
+      const form = document.querySelector("#subscribeForm");
+      const status = document.querySelector("#subscribeStatus");
+      form?.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (status) status.textContent = "Saving…";
+        const email = document.querySelector("#email")?.value?.trim() ?? "";
+        const website = document.querySelector("#website")?.value ?? "";
+        try {
+          const response = await fetch("/api/subscribe", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ linkId, email, website })
+          });
+          const data = await response.json().catch(() => ({}));
+          if (response.ok && data.created && data.eventId && typeof window.fbq === "function") {
+            fbq("track", "CompleteRegistration", subscribeEventPayload, { eventID: data.eventId });
+          }
+          if (status) {
+            status.textContent = response.ok
+              ? "You're on the list."
+              : data.error || "Could not subscribe.";
+          }
+        } catch {
+          if (status) status.textContent = "Network error — please try again.";
         }
-        if (status) {
-          status.textContent = response.ok
-            ? "You're on the list."
-            : data.error || "Could not subscribe.";
-        }
-      } catch {
-        if (status) status.textContent = "Network error — please try again.";
-      }
-    });
-  </script>
+      });
+    </script>
+  )}
 </LinkLayout>
