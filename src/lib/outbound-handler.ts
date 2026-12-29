@@ -4,7 +4,7 @@ import { notFound } from "@lib/http";
 import { defer, getRuntimeEnv } from "@lib/runtime";
 import { isPrefetchRequest, isQualifiedTap } from "@lib/bots";
 import { resolveOutboundMetaEvents } from "@lib/effective-mode";
-import { createEventId, eventIdFromRequest, formatTrackingCookieHeaders, getMetaCookiesToSet, queueMetaEvent, resolveTrackingCookies } from "@lib/tracking";
+import { createEventId, eventIdFromRequest, formatTrackingCookieHeaders, getMetaCookiesToSet, preferredPlatformCookie, queueMetaEvent, resolveTrackingCookies } from "@lib/tracking";
 import { recordMetricEvent } from "@lib/metrics";
 import { spotifyDestinationUrl } from "@lib/spotify-links";
 
@@ -46,7 +46,7 @@ export const handleOutbound: APIRoute = async (context) => {
     return trackOnly ? new Response(null, { status: 204 }) : context.redirect(targetUrl, 302);
   }
 
-  const cookiesToSet = getMetaCookiesToSet(context.request);
+  const cookiesToSet = [...getMetaCookiesToSet(context.request), preferredPlatformCookie(destination.platform)];
   const trackingCookies = resolveTrackingCookies(context.request, cookiesToSet);
   const eventId = eventIdFromRequest(context.request, createEventId(kind, link, platform));
 

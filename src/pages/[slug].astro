@@ -1,9 +1,9 @@
 ---
 import LinkLayout from "@layouts/LinkLayout.astro";
 import SmartlinkFanPage from "@components/SmartlinkFanPage.astro";
-import { getPublishedLink, getLinkBySlug, incrementDailyMetric } from "@lib/db";
+import { getPublishedLink, getLinkBySlug } from "@lib/db";
 import { defer, getRuntimeEnv, publicBaseUrl, requireAdmin } from "@lib/runtime";
-import { buildPixelScript, createEventId, getMetaCookiesToSet, metaPixelMethod, queueMetaEvent, resolveTrackingCookies, sha256Hex, trackingQuerySuffix } from "@lib/tracking";
+import { buildPixelScript, createEventId, getMetaCookiesToSet, metaPixelMethod, preferredPlatformFromRequest, resolveTrackingCookies, sha256Hex, trackingQuerySuffix } from "@lib/tracking";
 import { recordMetricEvent } from "@lib/metrics";
 import { isBot } from "@lib/bots";
 import { getMetaConversionValue, getMetaCurrency, getMetaPixelId } from "@lib/settings";
@@ -55,7 +55,7 @@ Astro.response.headers.set("Accept-CH", clientHintHeaders);
 Astro.response.headers.set("Permissions-Policy", "ch-ua=*, ch-ua-mobile=*, ch-ua-platform=*, ch-ua-platform-version=*, ch-ua-model=*, ch-ua-full-version-list=*");
 
 if (trackTracking) {
-  const cookiesToSet = getMetaCookiesToSet(Astro.request);
+  const cookiesToSet = getMetaCookiesToSet(Astro.request, { refreshVisitorId: true });
   for (const cookie of cookiesToSet) {
     Astro.cookies.set(cookie.name, cookie.value, {
       path: "/",
@@ -68,18 +68,14 @@ if (trackTracking) {
   const trackingCookies = resolveTrackingCookies(Astro.request, cookiesToSet);
   hashedExternalId = trackingCookies.externalId ? await sha256Hex(trackingCookies.externalId) : undefined;
 
-  defer(Astro, queueMetaEvent(env, Astro.request, link, {
-    kind: "view",
-    eventName: "PageView",
-    eventId: pageViewEventId,
-    cookies: trackingCookies
-  }));
-  defer(Astro, incrementDailyMetric(env, link.id, "views"));
+  // Record the SSR hit as an unqualified diagnostic row. Verified views, daily_metrics,
+  // and server-side Meta PageView CAPI are triggered only after JS proof via POST /api/view.
   defer(Astro, recordMetricEvent(env, {
     linkId: link.id,
     kind: "view",
     request: Astro.request,
-    cookies: trackingCookies
+    cookies: trackingCookies,
+    qualified: false
   }));
 }
 
@@ -99,11 +95,38 @@ const description = isPresave
   : `Listen to ${link.track.title} by ${link.track.artist_name}.`;
 const pageUrl = `${baseUrl}/${link.slug}${isDraftPreview ? "?preview=1" : ""}`;
 
+const preferredPlatform = isDemo ? undefined : preferredPlatformFromRequest(Astro.request);
+const hasPreferredDestination = preferredPlatform
+  ? link.destinations.some((dest) => dest.platform === preferredPlatform)
+  : false;
+
 const sortedDestinations = [...link.destinations].sort((a, b) => {
+  if (hasPreferredDestination) {
+    if (a.platform === preferredPlatform) return -1;
+    if (b.platform === preferredPlatform) return 1;
+  }
   if (a.platform === "spotify") return -1;
   if (b.platform === "spotify") return 1;
   return a.sort_order - b.sort_order;
 });
+
+const releaseDate = link.release_at ?? link.track.release_at;
+const jsonLd = isDemo || isDraftPreview
+  ? null
+  : {
+      "@context": "https://schema.org",
+      "@type": "MusicRecording",
+      name: link.track.title,
+      byArtist: (link.track.artist_names.length > 0 ? link.track.artist_names : [link.track.artist_name]).map((name) => ({
+        "@type": "MusicGroup",
+        name
+      })),
+      ...(link.track.isrc ? { isrcCode: link.track.isrc } : {}),
+      ...(releaseDate ? { datePublished: releaseDate.slice(0, 10) } : {}),
+      image: artwork,
+      url: pageUrl,
+      ...(sortedDestinations.length > 0 ? { sameAs: sortedDestinations.map((dest) => dest.url) } : {})
+    };
 
 const conversionValue = getMetaConversionValue(env);
 const conversionCurrency = conversionValue === undefined ? undefined : getMetaCurrency(env);
@@ -187,8 +210,13 @@ const fanDestinations = destinationRows.map((row) => ({
   ogTitle={pageTitle}
   ogDescription={description}
   ogImage={artwork}
+  ogImageWidth={640}
+  ogImageHeight={640}
+  ogImageAlt={`${link.track.title} by ${link.track.artist_name} cover art`}
   ogUrl={pageUrl}
   twitterCard="summary_large_image"
+  noindex={isDemo || isDraftPreview}
+  jsonLd={jsonLd}
   bodyClass={embedded ? "linkbeam-link--embedded" : ""}
 >
   <SmartlinkFanPage
@@ -211,7 +239,7 @@ const fanDestinations = destinationRows.map((row) => ({
   {pixelScript && <script is:inline set:html={pixelScript}></script>}
 
   {trackTracking && (
-    <script is:inline>
+    <script is:inline define:vars={{ linkSlug: link.slug, pageViewEventId }}>
       function collectClickDeviceParams() {
         const screenWidth = Math.round(window.screen?.width || 0);
         const screenHeight = Math.round(window.screen?.height || 0);
@@ -224,6 +252,35 @@ const fanDestinations = destinationRows.map((row) => ({
           tz: String(new Date().getTimezoneOffset()),
           lang: navigator.language || ""
         };
+      }
+
+      let viewSent = false;
+      function sendVerifiedView() {
+        if (viewSent || document.visibilityState !== "visible") return;
+        const params = collectClickDeviceParams();
+        if (!params.sr) return;
+        viewSent = true;
+        const url = new URL("/api/view", window.location.origin);
+        url.searchParams.set("slug", linkSlug);
+        url.searchParams.set("eid", pageViewEventId);
+        for (const [key, value] of Object.entries(params)) {
+          if (value) url.searchParams.set(key, value);
+        }
+        try {
+          if (navigator.sendBeacon) {
+            navigator.sendBeacon(url.toString());
+            return;
+          }
+        } catch {}
+        try {
+          fetch(url.toString(), { method: "POST", credentials: "include", keepalive: true });
+        } catch {}
+      }
+
+      if (document.visibilityState === "visible") {
+        sendVerifiedView();
+      } else {
+        document.addEventListener("visibilitychange", sendVerifiedView, { once: true });
       }
 
       const tappedPlatforms = new Set();
@@ -357,15 +414,19 @@ const fanDestinations = destinationRows.map((row) => ({
     </script>
   )}
 
-  {isPresave && (
-    <script is:inline define:vars={{ linkId: link.id, subscribeEventPayload }}>
-      const form = document.querySelector("#subscribeForm");
-      const status = document.querySelector("#subscribeStatus");
-      form?.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        if (status) status.textContent = "Saving…";
-        const email = document.querySelector("#email")?.value?.trim() ?? "";
-        const website = document.querySelector("#website")?.value ?? "";
+  <script is:inline define:vars={{ linkId: link.id, subscribeEventPayload, isDemoOrPreview: isDemo || isDraftPreview }}>
+    const form = document.querySelector("#subscribeForm");
+    const status = document.querySelector("#subscribeStatus");
+    form?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (isDemoOrPreview) {
+        if (status) status.textContent = "Preview mode — signups are disabled here.";
+        return;
+      }
+      if (status) status.textContent = "Saving…";
+      const email = document.querySelector("#email")?.value?.trim() ?? "";
+      const website = document.querySelector("#website")?.value ?? "";
+      try {
         const response = await fetch("/api/subscribe", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -380,7 +441,9 @@ const fanDestinations = destinationRows.map((row) => ({
             ? "You're on the list."
             : data.error || "Could not subscribe.";
         }
-      });
-    </script>
-  )}
+      } catch {
+        if (status) status.textContent = "Network error — please try again.";
+      }
+    });
+  </script>
 </LinkLayout>

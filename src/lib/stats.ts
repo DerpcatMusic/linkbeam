@@ -188,7 +188,7 @@ export async function getUniqueTimeseries(env: RuntimeEnv, linkId: string, days:
   const startDay = startDayForRange(days);
   const result = await env.DB.prepare(
     `SELECT day,
-            COUNT(DISTINCT CASE WHEN kind = 'view' AND visitor_hash != '' THEN visitor_hash END) AS views,
+            COUNT(DISTINCT CASE WHEN kind = 'view' AND qualified = 1 AND visitor_hash != '' THEN visitor_hash END) AS views,
             COUNT(DISTINCT CASE WHEN kind IN ('click', 'presave') AND qualified = 1 AND visitor_hash != '' THEN visitor_hash END) AS clicks,
             COUNT(DISTINCT CASE WHEN ((kind = 'presave' AND qualified = 1) OR kind = 'subscribe') AND visitor_hash != '' THEN visitor_hash END) AS presaves
      FROM metric_events
@@ -240,7 +240,7 @@ export async function getGeoBreakdown(env: RuntimeEnv, linkId: string, days: num
   const result = await env.DB.prepare(
     `SELECT country, COUNT(*) AS count
      FROM metric_events
-     WHERE link_id = ? AND day >= ? AND country != '' AND (kind NOT IN ('click', 'presave') OR qualified = 1)
+     WHERE link_id = ? AND day >= ? AND country != '' AND (kind NOT IN ('view', 'click', 'presave') OR qualified = 1)
      GROUP BY country
      ORDER BY count DESC`
   )
@@ -261,7 +261,7 @@ export async function getUtmBreakdown(env: RuntimeEnv, linkId: string, days: num
   const result = await env.DB.prepare(
     `SELECT utm_source, utm_campaign, COUNT(*) AS count
      FROM metric_events
-     WHERE link_id = ? AND day >= ? AND (utm_source != '' OR utm_campaign != '') AND (kind NOT IN ('click', 'presave') OR qualified = 1)
+     WHERE link_id = ? AND day >= ? AND (utm_source != '' OR utm_campaign != '') AND (kind NOT IN ('view', 'click', 'presave') OR qualified = 1)
      GROUP BY utm_source, utm_campaign
      ORDER BY count DESC`
   )
@@ -300,7 +300,7 @@ async function getSingleColumnBreakdown(
   const result = await env.DB.prepare(
     `SELECT ${column} AS label, COUNT(*) AS count
      FROM metric_events
-     WHERE link_id = ? AND day >= ? AND ${column} != '' AND (kind NOT IN ('click', 'presave') OR qualified = 1)
+     WHERE link_id = ? AND day >= ? AND ${column} != '' AND (kind NOT IN ('view', 'click', 'presave') OR qualified = 1)
      GROUP BY ${column}
      ORDER BY count DESC`
   )
@@ -324,7 +324,7 @@ export async function getUniqueVisitors(env: RuntimeEnv, linkId: string, days: n
   const row = await env.DB.prepare(
     `SELECT COUNT(DISTINCT visitor_hash) AS count
      FROM metric_events
-     WHERE link_id = ? AND day >= ? AND visitor_hash != '' AND (kind NOT IN ('click', 'presave') OR qualified = 1)`
+     WHERE link_id = ? AND day >= ? AND visitor_hash != '' AND (kind NOT IN ('view', 'click', 'presave') OR qualified = 1)`
   )
     .bind(linkId, startDay)
     .first<{ count: number }>();
@@ -335,7 +335,7 @@ export async function getFunnelStats(env: RuntimeEnv, linkId: string, days: numb
   const startDay = startDayForRange(days);
   const row = await env.DB.prepare(
     `SELECT
-       COALESCE(SUM(CASE WHEN kind = 'view' THEN 1 ELSE 0 END), 0) AS pageViews,
+       COALESCE(SUM(CASE WHEN kind = 'view' AND qualified = 1 THEN 1 ELSE 0 END), 0) AS pageViews,
        COALESCE(SUM(CASE WHEN kind IN ('click', 'presave') AND qualified = 1 THEN 1 ELSE 0 END), 0) AS viewContents
      FROM metric_events
      WHERE link_id = ? AND day >= ?`
@@ -354,7 +354,7 @@ export async function getHourlyTimeseries(env: RuntimeEnv, linkId: string, hours
   const cutoffIso = new Date(startMs).toISOString();
   const result = await env.DB.prepare(
     `SELECT substr(created_at, 1, 13) AS bucket,
-            COALESCE(SUM(CASE WHEN kind = 'view' THEN 1 ELSE 0 END), 0) AS views,
+            COALESCE(SUM(CASE WHEN kind = 'view' AND qualified = 1 THEN 1 ELSE 0 END), 0) AS views,
             COALESCE(SUM(CASE WHEN kind IN ('click', 'presave') AND qualified = 1 THEN 1 ELSE 0 END), 0) AS clicks,
             COALESCE(SUM(CASE WHEN kind = 'presave' AND qualified = 1 THEN 1 ELSE 0 END), 0) AS presaves
      FROM metric_events

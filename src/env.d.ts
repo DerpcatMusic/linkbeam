@@ -21,6 +21,7 @@ type Env = {
   CF_ACCESS_AUD?: string;
   ADMIN_PASSWORD_HASH?: string;
   ADMIN_SESSION_SECRET?: string;
+  LINKBEAM_API_TOKEN?: string;
   RATE_LIMIT_SECRET?: string;
   SUBSCRIBER_RETENTION_DAYS?: string;
   SPOTIFY_CLIENT_ID?: string;

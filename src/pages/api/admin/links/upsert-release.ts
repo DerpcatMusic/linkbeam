@@ -1,6 +1,6 @@
 import type { APIRoute } from "astro";
 import { cacheArtwork } from "@lib/artwork";
-import { createLink, getLinkByReleaseKey, setTrackArtworkObject, updateLink, upsertTrackFromImport } from "@lib/db";
+import { createLink, getLinkByReleaseKey, purgeTrackLinkCaches, setTrackArtworkObject, updateLink, upsertTrackFromImport } from "@lib/db";
 import { badRequest, json, readJson } from "@lib/http";
 import { getRuntimeEnv, requireAdmin } from "@lib/runtime";
 import { upsertReleaseBodySchema } from "@lib/validation";
@@ -34,22 +34,31 @@ export const POST: APIRoute = async (context) => {
       destinations: body.destinations
     });
 
+    let artworkCached = Boolean(track.artwork_object_key);
+    let artworkError: string | undefined;
     if (body.artworkUrl) {
-      const artworkKey = await cacheArtwork(
-        env,
-        {
-          provider: "label-bridge",
-          sourceUrl,
-          title: body.title,
-          artistName: body.artistName,
-          artworkUrl: body.artworkUrl,
-          destinations: body.destinations
-        },
-        track
-      );
-      if (artworkKey) {
-        await setTrackArtworkObject(env, track.id, artworkKey);
-        track.artwork_object_key = artworkKey;
+      try {
+        const artworkKey = await cacheArtwork(
+          env,
+          {
+            provider: "label-bridge",
+            sourceUrl,
+            title: body.title,
+            artistName: body.artistName,
+            artworkUrl: body.artworkUrl,
+            destinations: body.destinations
+          },
+          track
+        );
+        if (artworkKey) {
+          await setTrackArtworkObject(env, track.id, artworkKey);
+          track.artwork_object_key = artworkKey;
+          artworkCached = true;
+        } else {
+          artworkError = "Artwork fetch did not return a cacheable image.";
+        }
+      } catch (err) {
+        artworkError = err instanceof Error ? err.message : "Artwork cache failed.";
       }
     }
 
@@ -80,7 +89,12 @@ export const POST: APIRoute = async (context) => {
           destinations: body.destinations
         });
 
-    return json({ link, created: !existing }, { status: existing ? 200 : 201 });
+    await purgeTrackLinkCaches(env, track.id);
+
+    return json(
+      { link, created: !existing, artworkCached, ...(artworkError ? { artworkError } : {}) },
+      { status: existing ? 200 : 201 }
+    );
   } catch (error) {
     if (error instanceof Response) return error;
     return badRequest(error instanceof Error ? error.message : "Release upsert failed.");

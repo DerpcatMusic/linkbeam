@@ -49,6 +49,7 @@ export interface Track {
   release_at: string | null;
   live_at: string | null;
   palette: string | null;
+  updated_at?: string | null;
 }
 
 export interface Destination {

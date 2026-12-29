@@ -1,6 +1,6 @@
 import { newId } from "@lib/id";
 import type { RuntimeEnv } from "@lib/runtime";
-import { trackingAttribution, trackingCookies, type ResolvedTrackingCookies, type TrackingAttribution } from "@lib/tracking";
+import { trackingAttribution, trackingCookies, visitorIdFromRequest, type ResolvedTrackingCookies, type TrackingAttribution } from "@lib/tracking";
 import { clientInfoFromRequest } from "@lib/client-info";
 
 export type MetricKind = "view" | "click" | "presave" | "subscribe";
@@ -20,7 +20,14 @@ export interface RecordMetricEventResult {
   taps: number;
 }
 
-function resolveFbp(request: Request, cookies?: RecordMetricEventInput["cookies"]): string {
+function resolveVisitorToken(request: Request, cookies?: RecordMetricEventInput["cookies"]): string {
+  // Prefer durable first-party _dg_vid (externalId) over _fbp for cross-release visitor identity.
+  if (cookies) {
+    if ("externalId" in cookies && cookies.externalId) return cookies.externalId;
+    if ("_dg_vid" in cookies && cookies._dg_vid) return cookies._dg_vid;
+  }
+  const fromCookie = visitorIdFromRequest(request);
+  if (fromCookie) return fromCookie;
   if (cookies) {
     if ("fbp" in cookies && cookies.fbp) return cookies.fbp;
     if ("_fbp" in cookies && cookies._fbp) return cookies._fbp;
@@ -34,9 +41,9 @@ async function sha256Hex(input: string): Promise<string> {
 }
 
 export async function visitorHashFromRequest(request: Request, cookies?: RecordMetricEventInput["cookies"]): Promise<string> {
-  const fbp = resolveFbp(request, cookies);
-  if (!fbp) return "";
-  return sha256Hex(fbp);
+  const token = resolveVisitorToken(request, cookies);
+  if (!token) return "";
+  return sha256Hex(token);
 }
 
 function providedAttribution(cookies?: RecordMetricEventInput["cookies"]): TrackingAttribution {

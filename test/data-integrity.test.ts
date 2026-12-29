@@ -11,24 +11,33 @@ vi.mock("cloudflare:workers", () => ({
   env: mockWorkerEnv
 }));
 
+import { artworkPublicPath, canCacheArtwork } from "../src/lib/artwork";
 import { isBot, isQualifiedTap } from "../src/lib/bots";
 import { scrubExpiredCapiLogPii } from "../src/lib/capi-log";
 import { createLink, upsertTrackFromImport } from "../src/lib/db";
 import { effectiveLinkMode } from "../src/lib/effective-mode";
 import { actionCount, costPerAction } from "../src/lib/meta-ads-insights";
-import { recordMetricEvent } from "../src/lib/metrics";
+import { recordMetricEvent, visitorHashFromRequest } from "../src/lib/metrics";
 import { handleOutbound } from "../src/lib/outbound-handler";
-import { exportLabelStats, getFunnelStats } from "../src/lib/stats";
+import { verifyBearerToken, type RuntimeEnv } from "../src/lib/runtime";
+import { exportLabelStats, getFunnelStats, getUniqueTimeseries } from "../src/lib/stats";
 import {
+  buildPixelScript,
+  createEventId,
   deleteExpiredMetaEventClaims,
+  getMetaCookiesToSet,
+  preferredPlatformFromRequest,
   processConversionDlqBatch,
   processConversionQueueBatch,
   queueMetaEvent,
   sendMetaBatch,
+  trackingAttribution,
   type ConversionQueueMessage
 } from "../src/lib/tracking";
-import type { RuntimeEnv } from "../src/lib/runtime";
-import type { SmartLink } from "../src/lib/types";
+import { POST as handleViewBeacon } from "../src/pages/api/view";
+import { GET as handleRobotsTxt } from "../src/pages/robots.txt";
+import { GET as handleSitemapXml } from "../src/pages/sitemap.xml";
+import type { SmartLink, Track } from "../src/lib/types";
 
 function createSqliteD1(): { db: D1Database; raw: DatabaseSync } {
   const raw = new DatabaseSync(":memory:");
@@ -447,5 +456,307 @@ describe("P1 waterfall bridge, Meta queue/DLQ integrity, and reporting", () => {
       "https://links.dolmengatemedia.com/bittersweet-anima?utm_source=ig&utm_campaign=launch"
     );
     expect(sent[0].event.referrer).toBe("https://l.instagram.com/");
+  });
+});
+
+describe("Wave 2: Opus Speed, SEO, Attribution, JS-Verified Views & Bearer M2M Auth", () => {
+  it("preserves external YouTube referrer & landingPath across same-origin outbound taps", () => {
+    const landing = new Request("https://links.dolmengatemedia.com/elin-forever", {
+      headers: { referer: "https://www.youtube.com/watch?v=abc123" }
+    });
+    const cookies = getMetaCookiesToSet(landing);
+    const attrCookie = cookies.find((c) => c.name === "_dg_attr");
+    expect(attrCookie).toBeTruthy();
+
+    const outbound = new Request("https://links.dolmengatemedia.com/out/elin-forever/spotify?sr=390x844", {
+      headers: {
+        cookie: `_dg_attr=${attrCookie!.value}`,
+        referer: "https://links.dolmengatemedia.com/elin-forever"
+      }
+    });
+    expect(getMetaCookiesToSet(outbound).some((c) => c.name === "_dg_attr")).toBe(false);
+    expect(trackingAttribution(outbound)).toEqual({
+      referrer: "https://www.youtube.com/watch?v=abc123",
+      landingPath: "/elin-forever"
+    });
+  });
+
+  it("resets stale Meta campaign attribution on a fresh external YouTube visit while keeping _fbc", () => {
+    const adVisit = new Request(
+      "https://links.dolmengatemedia.com/release-a?utm_source=meta&utm_campaign=launch_a&fbclid=fb_123",
+      { headers: { referer: "https://l.instagram.com/" } }
+    );
+    const adCookies = getMetaCookiesToSet(adVisit);
+    const attrCookie = adCookies.find((c) => c.name === "_dg_attr")!;
+    const fbcCookie = adCookies.find((c) => c.name === "_fbc")!;
+    const vidCookie = adCookies.find((c) => c.name === "_dg_vid")!;
+
+    const youtubeVisit = new Request("https://links.dolmengatemedia.com/release-b", {
+      headers: {
+        cookie: `_fbp=fb.1.1.1; _dg_vid=${vidCookie.value}; _fbc=${fbcCookie.value}; _dg_attr=${attrCookie.value}`,
+        referer: "https://www.youtube.com/"
+      }
+    });
+    const nextCookies = getMetaCookiesToSet(youtubeVisit, { refreshVisitorId: true });
+    expect(nextCookies.find((c) => c.name === "_dg_vid")?.value).toBe(vidCookie.value);
+    expect(nextCookies.some((c) => c.name === "_fbc")).toBe(false);
+    const nextAttr = trackingAttribution(youtubeVisit, nextCookies);
+    expect(nextAttr).toEqual({
+      referrer: "https://www.youtube.com/",
+      landingPath: "/release-b"
+    });
+    expect(nextAttr.utmCampaign).toBeUndefined();
+  });
+
+  it("classifies ttclid and gclid/wbraid/gbraid without storing raw click IDs or YouTube si", () => {
+    const tt = trackingAttribution(new Request("https://links.dolmengatemedia.com/s?ttclid=tt_xyz&si=yt_share"));
+    expect(tt.utmSource).toBe("tiktok");
+    expect(tt.utmMedium).toBe("paid");
+
+    const gg = trackingAttribution(new Request("https://links.dolmengatemedia.com/s?gbraid=gb_123"));
+    expect(gg.utmSource).toBe("google");
+    expect(gg.utmMedium).toBe("paid");
+  });
+
+  it("prefers _dg_vid over _fbp for visitor_hash", async () => {
+    const req = new Request("https://links.dolmengatemedia.com/song", {
+      headers: { cookie: "_fbp=fb.1.1.fbp; _dg_vid=dg.1.vid" }
+    });
+    const withVid = await visitorHashFromRequest(req);
+    const onlyFbp = await visitorHashFromRequest(
+      new Request("https://links.dolmengatemedia.com/song", { headers: { cookie: "_fbp=fb.1.1.fbp" } })
+    );
+    expect(withVid).not.toBe("");
+    expect(withVid).not.toBe(onlyFbp);
+  });
+
+  it("enforces JS-verified PageViews via POST /api/view with dedup, origin check, and landing event_source_url", async () => {
+    const { db, raw } = createSqliteD1();
+    const sent: ConversionQueueMessage[] = [];
+    const env = {
+      DB: db,
+      LINK_CACHE: createMemoryKv(),
+      META_PIXEL_ID: "123456",
+      META_ACCESS_TOKEN: "tok",
+      CONVERSION_EVENTS: { send: async (msg: ConversionQueueMessage) => { sent.push(msg); } }
+    } as unknown as RuntimeEnv;
+    Object.assign(mockWorkerEnv, env);
+
+    const track = await upsertTrackFromImport(env, {
+      provider: "label-bridge",
+      sourceUrl: "https://open.spotify.com/track/viewtest",
+      title: "Bittersweet Anima",
+      artistName: "Talurre",
+      destinations: { spotify: "https://open.spotify.com/track/viewtest" }
+    });
+    const link = await createLink(env, {
+      linkName: "Bittersweet Anima",
+      slug: "bittersweet-anima",
+      trackId: track.id,
+      mode: "live",
+      destinations: { spotify: "https://open.spotify.com/track/viewtest" }
+    });
+
+    // 1. Plain SSR diagnostic row (qualified=0) must NOT count in funnel or daily_metrics
+    await recordMetricEvent(env, {
+      linkId: link.id,
+      kind: "view",
+      request: new Request("https://links.dolmengatemedia.com/bittersweet-anima"),
+      qualified: false
+    });
+    expect((await getFunnelStats(env, link.id, 7)).pageViews).toBe(0);
+
+    // 2. Cross-origin or missing sr rejected
+    const badOrigin = await handleViewBeacon({
+      request: new Request(`https://links.dolmengatemedia.com/api/view?slug=bittersweet-anima&eid=view_${link.id}_abc12345&sr=390x844`, {
+        method: "POST",
+        headers: { origin: "https://evil.example", "user-agent": "Mozilla/5.0 Chrome/130.0.0.0" }
+      }),
+      locals: { runtime: { env } }
+    } as never);
+    expect(badOrigin.status).toBe(403);
+
+    const eid = createEventId("view", link, "pageview");
+    const callBeacon = async () => {
+      const pending: Promise<unknown>[] = [];
+      const res = await handleViewBeacon({
+        request: new Request(
+          `https://links.dolmengatemedia.com/api/view?slug=bittersweet-anima&eid=${encodeURIComponent(eid)}&sr=390x844`,
+          {
+            method: "POST",
+            headers: {
+              origin: "https://links.dolmengatemedia.com",
+              referer: "https://links.dolmengatemedia.com/bittersweet-anima",
+              cookie: "_dg_vid=dg.1.user1",
+              "user-agent": "Mozilla/5.0 Chrome/130.0.0.0"
+            }
+          }
+        ),
+        locals: { runtime: { env }, cfContext: { waitUntil: (p: Promise<unknown>) => pending.push(p) } }
+      } as never);
+      await Promise.all(pending);
+      return res;
+    };
+
+    // 3. First verified beacon counts 1 view + queues 1 PageView with landing page URL; replay counts 0
+    expect((await callBeacon()).status).toBe(204);
+    expect((await callBeacon()).status).toBe(204);
+
+    expect((await getFunnelStats(env, link.id, 7)).pageViews).toBe(1);
+    const uniqueSeries = await getUniqueTimeseries(env, link.id, 7);
+    expect(uniqueSeries.reduce((sum, p) => sum + p.views, 0)).toBe(1);
+    const daily = raw
+      .prepare("SELECT COALESCE(SUM(views), 0) AS views FROM daily_metrics WHERE link_id = ?")
+      .get(link.id) as { views: number };
+    expect(daily.views).toBe(1);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].event.eventName).toBe("PageView");
+    expect(sent[0].event.eventId).toBe(eid);
+    expect(sent[0].event.eventSourceUrl).toBe("https://links.dolmengatemedia.com/bittersweet-anima");
+  });
+
+  it("sets _dg_dsp cookie on qualified outbound tap and parses preferred platform", async () => {
+    const { db } = createSqliteD1();
+    const env = { DB: db, LINK_CACHE: createMemoryKv() } as unknown as RuntimeEnv;
+    Object.assign(mockWorkerEnv, env);
+
+    const track = await upsertTrackFromImport(env, {
+      provider: "label-bridge",
+      sourceUrl: "https://music.apple.com/album/1",
+      title: "Grug Funk",
+      artistName: "RXTTEN",
+      destinations: { apple: "https://music.apple.com/album/1" }
+    });
+    await createLink(env, {
+      linkName: "Grug Funk",
+      slug: "grug-funk",
+      trackId: track.id,
+      mode: "live",
+      destinations: { apple: "https://music.apple.com/album/1" }
+    });
+
+    const pending: Promise<unknown>[] = [];
+    const res = await handleOutbound({
+      params: { slug: "grug-funk", platform: "apple" },
+      request: new Request("https://links.dolmengatemedia.com/out/grug-funk/apple?sr=390x844&eid=click_lnk_1_apple_12345678", {
+        headers: { "user-agent": "Mozilla/5.0 Chrome/130.0.0.0" }
+      }),
+      redirect: (loc: string, status: number) => new Response(null, { status, headers: { location: loc } }),
+      locals: { runtime: { env }, cfContext: { waitUntil: (p: Promise<unknown>) => pending.push(p) } }
+    } as never);
+    await Promise.all(pending);
+
+    const setCookies = res.headers.getSetCookie();
+    expect(setCookies.some((c) => c.startsWith("_dg_dsp=apple;"))).toBe(true);
+    expect(
+      preferredPlatformFromRequest(
+        new Request("https://links.dolmengatemedia.com/grug-funk", { headers: { cookie: "_dg_dsp=apple" } })
+      )
+    ).toBe("apple");
+  });
+
+  it("allows label-bridge artwork caching, versions artwork URLs, defers fbevents.js, and verifies Bearer M2M auth", async () => {
+    expect(
+      canCacheArtwork({
+        provider: "label-bridge",
+        sourceUrl: "release:test",
+        title: "Test",
+        artistName: "Artist",
+        artworkUrl: "https://cdn.example/cover.jpg",
+        destinations: {}
+      })
+    ).toBe(true);
+    expect(
+      artworkPublicPath({
+        id: "trk_1",
+        artwork_object_key: "artwork/trk_1.jpg",
+        updated_at: "2026-12-29T00:00:00Z"
+      } as unknown as Track)
+    ).toContain("/artwork/trk_1?v=");
+
+    const pixel = buildPixelScript({ pixelId: "123", pageViewEventId: "pv_1" });
+    expect(pixel).toContain("requestIdleCallback");
+    expect(pixel).toContain("fbq('track', 'PageView', {}, {eventID: \"pv_1\"})");
+
+    const ok = await verifyBearerToken(
+      new Request("https://links.dolmengatemedia.com/api/admin/links/upsert-release", {
+        headers: { authorization: "Bearer super-secret-token" }
+      }),
+      "super-secret-token"
+    );
+    expect(ok).toBe(true);
+    const denied = await verifyBearerToken(
+      new Request("https://links.dolmengatemedia.com/api/admin/links/upsert-release", {
+        headers: { authorization: "Bearer wrong-token" }
+      }),
+      "super-secret-token"
+    );
+    expect(denied).toBe(false);
+    expect(
+      await verifyBearerToken(
+        new Request("https://links.dolmengatemedia.com/api/admin/links/upsert-release"),
+        "super-secret-token"
+      )
+    ).toBe(false);
+  });
+
+  it("serves robots.txt and a sitemap.xml containing only live released links (never pre-release slugs)", async () => {
+    const { db } = createSqliteD1();
+    const env = {
+      DB: db,
+      LINK_CACHE: createMemoryKv(),
+      PUBLIC_BASE_URL: "https://links.dolmengatemedia.com"
+    } as unknown as RuntimeEnv;
+    Object.assign(mockWorkerEnv, env);
+
+    const t1 = await upsertTrackFromImport(env, {
+      provider: "label-bridge",
+      sourceUrl: "release:live",
+      title: "Live Track",
+      artistName: "Derpcat",
+      destinations: { spotify: "https://open.spotify.com/track/live1" }
+    });
+    const t2 = await upsertTrackFromImport(env, {
+      provider: "label-bridge",
+      sourceUrl: "release:unreleased",
+      title: "Secret Drop",
+      artistName: "Talurre",
+      destinations: { spotify: "https://open.spotify.com/track/pre1" }
+    });
+
+    await createLink(env, {
+      linkName: "Live Track",
+      slug: "live-track",
+      trackId: t1.id,
+      mode: "live",
+      status: "published",
+      destinations: { spotify: "https://open.spotify.com/track/live1" }
+    });
+    await createLink(env, {
+      linkName: "Secret Drop",
+      slug: "secret-drop",
+      trackId: t2.id,
+      mode: "presave",
+      status: "published",
+      releaseAt: "2099-01-01T00:00:00Z",
+      destinations: { spotify: "https://open.spotify.com/track/pre1" }
+    });
+
+    const robotsRes = await handleRobotsTxt({
+      request: new Request("https://links.dolmengatemedia.com/robots.txt"),
+      locals: { runtime: { env } }
+    } as never);
+    const robots = await robotsRes.text();
+    expect(robots).toContain("Disallow: /out/");
+    expect(robots).toContain("Disallow: /api/");
+    expect(robots).toContain("Sitemap: https://links.dolmengatemedia.com/sitemap.xml");
+
+    const sitemapRes = await handleSitemapXml({
+      request: new Request("https://links.dolmengatemedia.com/sitemap.xml"),
+      locals: { runtime: { env } }
+    } as never);
+    const xml = await sitemapRes.text();
+    expect(xml).toContain("https://links.dolmengatemedia.com/live-track");
+    expect(xml).not.toContain("secret-drop");
   });
 });

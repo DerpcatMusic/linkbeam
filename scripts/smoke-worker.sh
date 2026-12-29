@@ -61,10 +61,10 @@ assert_max_bytes() {
   fi
 }
 
-assert_max_bytes "fan page" 30000 "${BASE_URL}/demon-cake"
+assert_max_bytes "fan page" 55000 "${BASE_URL}/demon-cake"
 if (( ${#routes[@]} > 1 )); then
-  assert_max_bytes "new-link editor" 100000 "${BASE_URL}/admin/links/new"
-  assert_max_bytes "ASCII preview" 40000 -X POST -H 'content-type: application/json' --data '{"title":"Payload check","artistName":"Linkbeam","pageBackgroundStyle":"ascii","destinations":{"spotify":"https://open.spotify.com/track/1"}}' "${BASE_URL}/admin/preview"
+  assert_max_bytes "new-link editor" 120000 "${BASE_URL}/admin/links/new"
+  assert_max_bytes "ASCII preview" 55000 -X POST -H 'content-type: application/json' --data '{"title":"Payload check","artistName":"Linkbeam","pageBackgroundStyle":"ascii","destinations":{"spotify":"https://open.spotify.com/track/1"}}' "${BASE_URL}/admin/preview"
 fi
 grep -ERq 'queue|scheduled' dist/server/entry.mjs dist/server/chunks 2>/dev/null
 

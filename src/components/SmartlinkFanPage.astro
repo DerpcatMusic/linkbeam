@@ -47,7 +47,6 @@ interface Props {
 const {
   title,
   artistName,
-  isrc = null,
   artworkUrl,
   paletteJson = null,
   releaseAt = null,
@@ -161,7 +160,6 @@ const asciiEnhance = pageBackgroundStyle === "ascii";
       <p class="mode">{isPresave ? "Pre-release" : "Listen now"}</p>
       <h1>{title}</h1>
       <p class="artist">{artistName}</p>
-      {isrc && <p class="isrc">ISRC {isrc}</p>}
       {isPresave && (
         <p class="countdown" data-release-at={releaseAt ?? ""} aria-live="polite">
           {countdownFallback}
@@ -187,7 +185,7 @@ const asciiEnhance = pageBackgroundStyle === "ascii";
         <button class="button subscribe-submit" type="submit">Join list</button>
       </div>
       <p class="subscribe-status muted" id="subscribeStatus" role="status" aria-live="polite"></p>
-      <p class="subscribe-disclosure muted">Your email is shared with this link's owner for release updates.</p>
+      <p class="subscribe-disclosure muted">Shared with the label for release updates and Meta conversion measurement. Unsubscribe anytime.</p>
     </form>
   )}
 
@@ -211,6 +209,30 @@ const asciiEnhance = pageBackgroundStyle === "ascii";
       </a>
     ))}
   </nav>
+
+  {!isPresave && interactive && !embedded && (
+    <details class="post-subscribe">
+      <summary>Hear the next release</summary>
+      <form class="subscribe subscribe--compact" id="subscribeForm">
+        <label class="honeypot" aria-hidden="true">Website <input id="website" name="website" tabindex="-1" autocomplete="off" /></label>
+        <div class="subscribe-row">
+          <input
+            id="email"
+            name="email"
+            type="email"
+            required
+            placeholder="you@example.com"
+            autocomplete="email"
+            inputmode="email"
+            aria-label="Email for future releases"
+          />
+          <button class="button subscribe-submit" type="submit">Notify me</button>
+        </div>
+        <p class="subscribe-status muted" id="subscribeStatus" role="status" aria-live="polite"></p>
+        <p class="subscribe-disclosure muted">Shared with the label for release updates and Meta conversion measurement. Unsubscribe anytime.</p>
+      </form>
+    </details>
+  )}
 </main>
 
 {isPresave && releaseAt && interactive && (
@@ -1001,17 +1023,59 @@ const asciiEnhance = pageBackgroundStyle === "ascii";
 
   .subscribe-submit {
     border-radius: 12px;
-    transition: transform 180ms ease, filter 180ms ease;
+    transition: transform 140ms ease, filter 140ms ease;
   }
 
-  .subscribe-submit:hover {
-    filter: brightness(1.04);
+  .subscribe-submit:active {
+    transform: scale(0.98);
+  }
+
+  @media (hover: hover) {
+    .subscribe-submit:hover {
+      filter: brightness(1.04);
+    }
   }
 
   .subscribe-status {
     margin: 0;
     min-height: 1.2rem;
     font-size: 0.8rem;
+  }
+
+  .post-subscribe {
+    width: 100%;
+    margin-top: 0.35rem;
+    text-align: center;
+  }
+
+  .post-subscribe > summary {
+    list-style: none;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.82rem;
+    font-weight: 500;
+    color: var(--muted);
+    padding: 0.4rem 0.65rem;
+    border-radius: 999px;
+    transition: color 140ms ease, background-color 140ms ease;
+  }
+
+  .post-subscribe > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  @media (hover: hover) {
+    .post-subscribe > summary:hover {
+      color: var(--foreground);
+      background: oklch(0.98 0.004 265 / 0.06);
+    }
+  }
+
+  .subscribe--compact {
+    margin-top: 0.55rem;
+    text-align: left;
   }
 
   .destinations {
@@ -1063,18 +1127,25 @@ const asciiEnhance = pageBackgroundStyle === "ascii";
     transition: transform 180ms ease, color 180ms ease;
   }
 
-  .destination:hover {
-    transform: translateY(-1px);
-    background: oklch(0.29 0.006 265 / 0.7);
-    border-color: oklch(0.98 0.004 265 / 0.28);
-    box-shadow:
-      0 1px 0 oklch(1 0 0 / 0.06) inset,
-      0 10px 28px -18px oklch(0 0 0 / 0.55);
+  .destination:active {
+    transform: scale(0.985);
+    background: oklch(0.32 0.006 265 / 0.78);
   }
 
-  .destination:hover .chevron {
-    transform: translateX(2px);
-    color: var(--foreground);
+  @media (hover: hover) {
+    .destination:hover {
+      transform: translateY(-1px);
+      background: oklch(0.29 0.006 265 / 0.7);
+      border-color: oklch(0.98 0.004 265 / 0.28);
+      box-shadow:
+        0 1px 0 oklch(1 0 0 / 0.06) inset,
+        0 10px 28px -18px oklch(0 0 0 / 0.55);
+    }
+
+    .destination:hover .chevron {
+      transform: translateX(2px);
+      color: var(--foreground);
+    }
   }
 
   .smart-page--btn-monochrome .destination:first-child,
@@ -1096,20 +1167,22 @@ const asciiEnhance = pageBackgroundStyle === "ascii";
     color: oklch(0.17 0.006 265 / 0.55);
   }
 
-  .smart-page--btn-monochrome .destination:first-child:hover,
-  .smart-page--btn-logo-color .destination:first-child:hover,
-  .smart-page--btn-colored-border .destination:first-child:hover,
-  .smart-page--btn-gradient-lr .destination:first-child:hover,
-  .smart-page--btn-gradient-logo .destination:first-child:hover {
-    background: oklch(1 0 0);
-  }
+  @media (hover: hover) {
+    .smart-page--btn-monochrome .destination:first-child:hover,
+    .smart-page--btn-logo-color .destination:first-child:hover,
+    .smart-page--btn-colored-border .destination:first-child:hover,
+    .smart-page--btn-gradient-lr .destination:first-child:hover,
+    .smart-page--btn-gradient-logo .destination:first-child:hover {
+      background: oklch(1 0 0);
+    }
 
-  .smart-page--btn-monochrome .destination:first-child:hover .chevron,
-  .smart-page--btn-logo-color .destination:first-child:hover .chevron,
-  .smart-page--btn-colored-border .destination:first-child:hover .chevron,
-  .smart-page--btn-gradient-lr .destination:first-child:hover .chevron,
-  .smart-page--btn-gradient-logo .destination:first-child:hover .chevron {
-    color: oklch(0.17 0.006 265);
+    .smart-page--btn-monochrome .destination:first-child:hover .chevron,
+    .smart-page--btn-logo-color .destination:first-child:hover .chevron,
+    .smart-page--btn-colored-border .destination:first-child:hover .chevron,
+    .smart-page--btn-gradient-lr .destination:first-child:hover .chevron,
+    .smart-page--btn-gradient-logo .destination:first-child:hover .chevron {
+      color: oklch(0.17 0.006 265);
+    }
   }
 
   .smart-page--btn-monochrome .destination:first-child:focus-visible,
@@ -1173,13 +1246,15 @@ const asciiEnhance = pageBackgroundStyle === "ascii";
     color: color-mix(in srgb, var(--platform-ink) 55%, transparent);
   }
 
-  .smart-page--btn-full-color .destination:hover {
-    background: color-mix(in srgb, var(--platform-brand) 92%, white);
-    border-color: color-mix(in srgb, var(--platform-brand) 80%, oklch(0 0 0));
-  }
+  @media (hover: hover) {
+    .smart-page--btn-full-color .destination:hover {
+      background: color-mix(in srgb, var(--platform-brand) 92%, white);
+      border-color: color-mix(in srgb, var(--platform-brand) 80%, oklch(0 0 0));
+    }
 
-  .smart-page--btn-full-color .destination:hover .chevron {
-    color: var(--platform-ink);
+    .smart-page--btn-full-color .destination:hover .chevron {
+      color: var(--platform-ink);
+    }
   }
 
   .smart-page--btn-full-color .destination--spotify,
@@ -1201,42 +1276,6 @@ const asciiEnhance = pageBackgroundStyle === "ascii";
   @media (prefers-reduced-motion: no-preference) {
     .vinyl-grooves {
       animation: vinyl-spin var(--vinyl-duration, 48s) linear infinite;
-    }
-
-    .release,
-    .subscribe,
-    .destinations {
-      animation: rise 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
-    }
-
-    .release {
-      animation-delay: 40ms;
-    }
-
-    .subscribe {
-      animation-delay: 130ms;
-    }
-
-    .destinations {
-      animation-delay: 200ms;
-    }
-
-    .artwork {
-      animation: artwork-in 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
-    }
-  }
-
-  @keyframes rise {
-    from {
-      opacity: 0;
-      transform: translateY(14px);
-    }
-  }
-
-  @keyframes artwork-in {
-    from {
-      opacity: 0;
-      transform: scale(0.94);
     }
   }
 

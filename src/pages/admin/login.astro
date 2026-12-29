@@ -8,7 +8,7 @@ const next = Astro.url.searchParams.get("next") || "/admin";
 const hasError = Astro.url.searchParams.has("error");
 ---
 
-<AppLayout title="Sign in" description={`Sign in to ${PRODUCT_NAME} admin.`}>
+<AppLayout title="Sign in" description={`Sign in to ${PRODUCT_NAME} admin.`} noindex>
   <main class="admin-page auth-page">
     <form class="admin-panel auth-panel" method="post" action="/api/admin/login">
       <div>

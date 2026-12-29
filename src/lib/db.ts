@@ -13,7 +13,7 @@ import { platformLabels } from "@lib/types";
 import type { RuntimeEnv } from "@lib/runtime";
 import { defaultSpotifyOpenBehavior } from "@lib/spotify-links";
 
-const PUBLISHED_LINK_TTL = 60;
+const PUBLISHED_LINK_TTL = 3600;
 
 type LinkRow = {
   id: string;
@@ -411,12 +411,35 @@ export async function purgeTrackLinkCaches(env: RuntimeEnv, trackId: string): Pr
   await Promise.all((result.results ?? []).map((row) => purgeLinkCache(env, row.slug)));
 }
 
+export interface SitemapLinkRow {
+  slug: string;
+  mode: LinkMode;
+  release_at: string | null;
+  track_release_at: string | null;
+  updated_at: string;
+  published_at: string | null;
+}
+
+export async function listPublishedLinksForSitemap(env: RuntimeEnv): Promise<SitemapLinkRow[]> {
+  const result = await env.DB.prepare(
+    `SELECT l.slug, l.mode, l.release_at, t.release_at AS track_release_at, l.updated_at, l.published_at
+     FROM links l
+     JOIN tracks t ON t.id = l.track_id
+     WHERE l.status = 'published'
+     ORDER BY COALESCE(l.published_at, l.updated_at) DESC
+     LIMIT 1000`
+  ).all<SitemapLinkRow>();
+  return result.results ?? [];
+}
+
 async function hydrateLink(env: RuntimeEnv, row: LinkRow): Promise<SmartLink | null> {
-  const track = await getTrackById(env, row.track_id);
+  const [track, destinations] = await Promise.all([
+    getTrackById(env, row.track_id),
+    env.DB.prepare("SELECT * FROM destinations WHERE link_id = ? ORDER BY sort_order ASC")
+      .bind(row.id)
+      .all<Destination>()
+  ]);
   if (!track) return null;
-  const destinations = await env.DB.prepare("SELECT * FROM destinations WHERE link_id = ? ORDER BY sort_order ASC")
-    .bind(row.id)
-    .all<Destination>();
 
   return {
     id: row.id,
@@ -446,22 +469,24 @@ async function hydrateLink(env: RuntimeEnv, row: LinkRow): Promise<SmartLink | n
 }
 
 async function getTrackById(env: RuntimeEnv, id: string): Promise<Track | null> {
-  const row = await env.DB.prepare(
-    `SELECT tracks.*, COALESCE(artists.name, '') AS artist_name
-     FROM tracks LEFT JOIN artists ON artists.id = tracks.artist_id
-     WHERE tracks.id = ?`
-  )
-    .bind(id)
-    .first<Track>();
+  const [row, artistRows] = await Promise.all([
+    env.DB.prepare(
+      `SELECT tracks.*, COALESCE(artists.name, '') AS artist_name
+       FROM tracks LEFT JOIN artists ON artists.id = tracks.artist_id
+       WHERE tracks.id = ?`
+    )
+      .bind(id)
+      .first<Track>(),
+    env.DB.prepare(
+      `SELECT artists.name
+       FROM track_artists JOIN artists ON artists.id = track_artists.artist_id
+       WHERE track_artists.track_id = ?
+       ORDER BY track_artists.sort_order ASC`
+    )
+      .bind(id)
+      .all<{ name: string }>()
+  ]);
   if (!row) return null;
-  const artistRows = await env.DB.prepare(
-    `SELECT artists.name
-     FROM track_artists JOIN artists ON artists.id = track_artists.artist_id
-     WHERE track_artists.track_id = ?
-     ORDER BY track_artists.sort_order ASC`
-  )
-    .bind(id)
-    .all<{ name: string }>();
   const artistNames = (artistRows.results ?? []).map((artist) => artist.name);
   row.artist_names = artistNames.length > 0 ? artistNames : row.artist_name ? [row.artist_name] : [];
   row.artist_name = row.artist_names.join(", ");

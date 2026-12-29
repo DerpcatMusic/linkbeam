@@ -3,13 +3,16 @@ import type { ImportedTrack, Track } from "@lib/types";
 import { safeFetchStream } from "@lib/safe-fetch";
 
 export function artworkPublicPath(track: Track): string {
-  if (track.artwork_object_key) return `/artwork/${encodeURIComponent(track.id)}`;
+  if (track.artwork_object_key) {
+    const version = track.updated_at || track.artwork_object_key;
+    return `/artwork/${encodeURIComponent(track.id)}?v=${encodeURIComponent(version)}`;
+  }
   return track.artwork_url ?? "/placeholder-artwork.svg";
 }
 
 export function canCacheArtwork(imported: ImportedTrack): boolean {
   if (!imported.artworkUrl) return false;
-  return ["toolost", "spotify", "apple", "odesli", "deezer", "isrc"].includes(imported.provider);
+  return ["toolost", "spotify", "apple", "odesli", "deezer", "isrc", "label-bridge"].includes(imported.provider);
 }
 
 export async function cacheArtwork(env: RuntimeEnv, imported: ImportedTrack, track: Track): Promise<string | null> {
