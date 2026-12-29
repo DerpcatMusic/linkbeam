@@ -189,8 +189,8 @@ export async function getUniqueTimeseries(env: RuntimeEnv, linkId: string, days:
   const result = await env.DB.prepare(
     `SELECT day,
             COUNT(DISTINCT CASE WHEN kind = 'view' AND visitor_hash != '' THEN visitor_hash END) AS views,
-            COUNT(DISTINCT CASE WHEN kind IN ('click', 'presave') AND visitor_hash != '' THEN visitor_hash END) AS clicks,
-            COUNT(DISTINCT CASE WHEN kind IN ('presave', 'subscribe') AND visitor_hash != '' THEN visitor_hash END) AS presaves
+            COUNT(DISTINCT CASE WHEN kind IN ('click', 'presave') AND qualified = 1 AND visitor_hash != '' THEN visitor_hash END) AS clicks,
+            COUNT(DISTINCT CASE WHEN ((kind = 'presave' AND qualified = 1) OR kind = 'subscribe') AND visitor_hash != '' THEN visitor_hash END) AS presaves
      FROM metric_events
      WHERE link_id = ? AND day >= ?
      GROUP BY day
@@ -240,7 +240,7 @@ export async function getGeoBreakdown(env: RuntimeEnv, linkId: string, days: num
   const result = await env.DB.prepare(
     `SELECT country, COUNT(*) AS count
      FROM metric_events
-     WHERE link_id = ? AND day >= ? AND country != ''
+     WHERE link_id = ? AND day >= ? AND country != '' AND (kind NOT IN ('click', 'presave') OR qualified = 1)
      GROUP BY country
      ORDER BY count DESC`
   )
@@ -261,7 +261,7 @@ export async function getUtmBreakdown(env: RuntimeEnv, linkId: string, days: num
   const result = await env.DB.prepare(
     `SELECT utm_source, utm_campaign, COUNT(*) AS count
      FROM metric_events
-     WHERE link_id = ? AND day >= ? AND (utm_source != '' OR utm_campaign != '')
+     WHERE link_id = ? AND day >= ? AND (utm_source != '' OR utm_campaign != '') AND (kind NOT IN ('click', 'presave') OR qualified = 1)
      GROUP BY utm_source, utm_campaign
      ORDER BY count DESC`
   )
@@ -300,7 +300,7 @@ async function getSingleColumnBreakdown(
   const result = await env.DB.prepare(
     `SELECT ${column} AS label, COUNT(*) AS count
      FROM metric_events
-     WHERE link_id = ? AND day >= ? AND ${column} != ''
+     WHERE link_id = ? AND day >= ? AND ${column} != '' AND (kind NOT IN ('click', 'presave') OR qualified = 1)
      GROUP BY ${column}
      ORDER BY count DESC`
   )
@@ -324,7 +324,7 @@ export async function getUniqueVisitors(env: RuntimeEnv, linkId: string, days: n
   const row = await env.DB.prepare(
     `SELECT COUNT(DISTINCT visitor_hash) AS count
      FROM metric_events
-     WHERE link_id = ? AND day >= ? AND visitor_hash != ''`
+     WHERE link_id = ? AND day >= ? AND visitor_hash != '' AND (kind NOT IN ('click', 'presave') OR qualified = 1)`
   )
     .bind(linkId, startDay)
     .first<{ count: number }>();
@@ -336,7 +336,7 @@ export async function getFunnelStats(env: RuntimeEnv, linkId: string, days: numb
   const row = await env.DB.prepare(
     `SELECT
        COALESCE(SUM(CASE WHEN kind = 'view' THEN 1 ELSE 0 END), 0) AS pageViews,
-       COALESCE(SUM(CASE WHEN kind = 'click' THEN 1 ELSE 0 END), 0) AS viewContents
+       COALESCE(SUM(CASE WHEN kind IN ('click', 'presave') AND qualified = 1 THEN 1 ELSE 0 END), 0) AS viewContents
      FROM metric_events
      WHERE link_id = ? AND day >= ?`
   )
@@ -355,21 +355,22 @@ export async function getHourlyTimeseries(env: RuntimeEnv, linkId: string, hours
   const result = await env.DB.prepare(
     `SELECT substr(created_at, 1, 13) AS bucket,
             COALESCE(SUM(CASE WHEN kind = 'view' THEN 1 ELSE 0 END), 0) AS views,
-            COALESCE(SUM(CASE WHEN kind = 'click' THEN 1 ELSE 0 END), 0) AS clicks
+            COALESCE(SUM(CASE WHEN kind IN ('click', 'presave') AND qualified = 1 THEN 1 ELSE 0 END), 0) AS clicks,
+            COALESCE(SUM(CASE WHEN kind = 'presave' AND qualified = 1 THEN 1 ELSE 0 END), 0) AS presaves
      FROM metric_events
      WHERE link_id = ? AND created_at >= ?
      GROUP BY bucket
      ORDER BY bucket ASC`
   )
     .bind(linkId, cutoffIso)
-    .all<{ bucket: string; views: number; clicks: number }>();
+    .all<{ bucket: string; views: number; clicks: number; presaves: number }>();
 
   const byBucket = new Map((result.results ?? []).map((row) => [row.bucket, row]));
   const points: TimeseriesPoint[] = [];
   for (let index = 0; index < hours; index += 1) {
     const bucket = new Date(startMs + index * 3_600_000).toISOString().slice(0, 13);
     const row = byBucket.get(bucket);
-    points.push({ day: bucket, views: row?.views ?? 0, clicks: row?.clicks ?? 0, presaves: 0 });
+    points.push({ day: bucket, views: row?.views ?? 0, clicks: row?.clicks ?? 0, presaves: row?.presaves ?? 0 });
   }
   return points;
 }
@@ -381,7 +382,7 @@ export async function getHourHeatmap(env: RuntimeEnv, linkId: string, days: numb
             CAST(substr(created_at, 12, 2) AS INTEGER) AS hour,
             COUNT(*) AS count
      FROM metric_events
-     WHERE link_id = ? AND day >= ? AND kind = 'click'
+     WHERE link_id = ? AND day >= ? AND kind IN ('click', 'presave') AND qualified = 1
      GROUP BY weekday, hour`
   )
     .bind(linkId, startDay)
@@ -409,7 +410,7 @@ async function getEventBreakdown(
   const result = await env.DB.prepare(
     `SELECT ${column} AS label, COUNT(*) AS count
      FROM metric_events
-     WHERE link_id = ? AND day >= ? AND kind = 'click' AND ${column} != ''
+     WHERE link_id = ? AND day >= ? AND kind IN ('click', 'presave') AND qualified = 1 AND ${column} != ''
      GROUP BY ${column}
      ORDER BY count DESC`
   )
@@ -442,7 +443,7 @@ export async function getLinkCampaignAttribution(
        MAX(utm_campaign) AS utm_campaign,
        COUNT(*) AS count
      FROM metric_events
-     WHERE link_id = ? AND day >= ? AND kind = 'click'
+     WHERE link_id = ? AND day >= ? AND kind IN ('click', 'presave') AND qualified = 1
        AND (campaign_id != '' OR utm_campaign != '')
      GROUP BY campaign_key
      ORDER BY count DESC`
@@ -480,7 +481,7 @@ export async function getReferrerBreakdown(env: RuntimeEnv, linkId: string, days
   const result = await env.DB.prepare(
     `SELECT referrer AS label, COUNT(*) AS count
      FROM metric_events
-     WHERE link_id = ? AND day >= ? AND kind = 'click' AND referrer != ''
+     WHERE link_id = ? AND day >= ? AND kind IN ('click', 'presave') AND qualified = 1 AND referrer != ''
      GROUP BY referrer`
   )
     .bind(linkId, startDay)
@@ -495,6 +496,43 @@ export async function getReferrerBreakdown(env: RuntimeEnv, linkId: string, days
     .map(([label, count]) => ({ label, count }))
     .sort((a, b) => b.count - a.count);
   return withShares(rows);
+}
+
+export interface LabelStatsExportRow {
+  linkId: string;
+  slug: string;
+  releaseKey: string | null;
+  upc: string | null;
+  isrc: string | null;
+  platform: string;
+  qualifiedClicks: number;
+  uniqueVisitors: number;
+  rawTaps: number;
+}
+
+export async function exportLabelStats(env: RuntimeEnv, days = 30): Promise<LabelStatsExportRow[]> {
+  const startDay = startDayForRange(days);
+  const result = await env.DB.prepare(
+    `SELECT
+       l.id AS linkId,
+       l.slug AS slug,
+       l.release_key AS releaseKey,
+       l.upc AS upc,
+       t.isrc AS isrc,
+       m.platform AS platform,
+       COUNT(*) AS qualifiedClicks,
+       COUNT(DISTINCT CASE WHEN m.visitor_hash != '' THEN m.visitor_hash END) AS uniqueVisitors,
+       COALESCE(SUM(m.taps), COUNT(*)) AS rawTaps
+     FROM metric_events m
+     JOIN links l ON l.id = m.link_id
+     JOIN tracks t ON t.id = l.track_id
+     WHERE m.day >= ? AND m.kind IN ('click', 'presave') AND m.qualified = 1
+     GROUP BY l.id, l.slug, l.release_key, l.upc, t.isrc, m.platform
+     ORDER BY qualifiedClicks DESC`
+  )
+    .bind(startDay)
+    .all<LabelStatsExportRow>();
+  return result.results ?? [];
 }
 
 export function referrerHost(referrer: string): string {

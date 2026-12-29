@@ -1,12 +1,10 @@
 import type { ImportedTrack } from "@lib/types";
 import type { RuntimeEnv } from "@lib/runtime";
 import { isBareIsrc } from "@lib/id";
-import { importApple, isAppleUrl } from "./apple";
+import { importApple, isAppleUrl, lookupAppleByUpc } from "./apple";
 import { backfillDestinations } from "./backfill";
 import { importFromIsrc } from "./isrc";
-import { importOdesli } from "./odesli";
 import { importOpenGraph } from "./open-graph";
-import { mergeImported } from "./shared";
 import { importSpotify, isSpotifyUrl } from "./spotify";
 import { importYouTube, isYouTubeUrl } from "./youtube";
 export { importTooLostTrack } from "./toolost";
@@ -19,11 +17,15 @@ export async function importTrackFromUrl(env: RuntimeEnv, sourceUrl: string): Pr
   return importOpenGraph(sourceUrl);
 }
 
-export async function importTrackFromInput(env: RuntimeEnv, input: string): Promise<ImportedTrack> {
+export async function importTrackFromInput(
+  env: RuntimeEnv,
+  input: string,
+  options: { upc?: string } = {}
+): Promise<ImportedTrack> {
   const trimmed = input.trim();
   if (!trimmed) throw new Error("Import input is required.");
 
-  if (isBareIsrc(trimmed)) return importFromIsrc(trimmed);
+  if (isBareIsrc(trimmed)) return importFromIsrc(trimmed, { env, upc: options.upc });
 
   let url: URL;
   try {
@@ -33,12 +35,16 @@ export async function importTrackFromInput(env: RuntimeEnv, input: string): Prom
   }
 
   const imported = await importTrackFromUrl(env, url.toString());
-  let resolved = imported;
-  try {
-    const odesli = await importOdesli(url.toString());
-    resolved = mergeImported(imported, odesli);
-  } catch {
-    // Keep the primary import if Odesli is unavailable.
+  const destinations = { ...imported.destinations };
+
+  if (options.upc && !destinations.apple) {
+    try {
+      const apple = await lookupAppleByUpc(options.upc, imported.title, imported.artistName);
+      if (apple.appleUrl) destinations.apple = apple.appleUrl;
+    } catch {
+      // Fall through to backfill below.
+    }
   }
-  return backfillDestinations(resolved);
+
+  return backfillDestinations({ ...imported, destinations });
 }

@@ -73,6 +73,49 @@ export async function searchAppleMusic(title: string, artist: string): Promise<s
   return match?.trackViewUrl;
 }
 
+/**
+ * Look up an Apple Music track or album URL by UPC via iTunes lookup.
+ * Note: Apple's iTunes lookup ignores `?isrc=` (returns 0 results), whereas `?upc=`
+ * resolves reliably — always confirm title and artist because one UPC can return
+ * multiple collections/tracks.
+ */
+export async function lookupAppleByUpc(
+  upc: string,
+  title?: string,
+  artist?: string
+): Promise<{ appleUrl?: string; artworkUrl?: string; releaseAt?: string }> {
+  const normalizedUpc = upc.replace(/\D/g, "");
+  if (!normalizedUpc) return {};
+
+  const response = await safeFetchResponse(
+    `https://itunes.apple.com/lookup?upc=${encodeURIComponent(normalizedUpc)}&entity=song`,
+    { maxBytes: 2_000_000, timeoutMs: 8_000, allowedHosts: ["itunes.apple.com"] }
+  );
+  if (!response.ok) return {};
+
+  const data = appleSearchSchema.parse(await response.json());
+  const songs = data.results.filter((result) => result.trackViewUrl && result.trackName);
+  if (songs.length === 0) return {};
+
+  const wantTitle = title ? normalizeTrackText(title) : "";
+  const wantArtist = artist ? normalizeTrackText(artist.split(/[,&]| feat| ft/i)[0].trim()) : "";
+
+  const matched = songs.find((result) => {
+    const gotTitle = normalizeTrackText(result.trackName ?? "");
+    const gotArtist = normalizeTrackText(result.artistName ?? "");
+    const titleOk = !wantTitle || gotTitle === wantTitle || gotTitle.includes(wantTitle) || wantTitle.includes(gotTitle);
+    const artistOk = !wantArtist || gotArtist.includes(wantArtist) || wantArtist.includes(gotArtist);
+    return titleOk && artistOk;
+  });
+
+  if (!matched) return {};
+  return {
+    appleUrl: matched.trackViewUrl,
+    artworkUrl: matched.artworkUrl100?.replace("100x100bb", "1200x1200bb"),
+    releaseAt: matched.releaseDate
+  };
+}
+
 function appleIdFromUrl(sourceUrl: string): string | null {
   const url = new URL(sourceUrl);
   const param = url.searchParams.get("i");

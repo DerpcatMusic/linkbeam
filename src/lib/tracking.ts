@@ -42,6 +42,7 @@ export interface QueuedMetaEvent {
 
 export interface SendMetaBatchResult {
   status: "sent" | "failed";
+  retryable?: boolean;
   httpStatus?: number;
   metaTraceId?: string;
   eventsReceived?: number;
@@ -371,15 +372,22 @@ export async function queueMetaEvent(env: RuntimeEnv, request: Request, link: Sm
   // never to PageView — this is what unlocks value-based optimization.
   const conversionValue = options.kind === "view" ? undefined : getMetaConversionValue(env);
   const geo = await hashedGeoFromRequest(request);
+  const rawReferer = request.headers.get("referer") ?? undefined;
+  const externalReferrer = hasSameOriginReferrer(request)
+    ? (cookies.attribution?.referrer && !isSameOriginUrl(cookies.attribution.referrer, url.origin)
+      ? cookies.attribution.referrer
+      : undefined)
+    : rawReferer;
+  const eventSourceUrl = resolveEventSourceUrl(url, link, options.kind, cookies.attribution);
   const payload: QueuedMetaEvent = {
     eventName: options.eventName,
     eventId: options.eventId,
     eventTime: Math.floor(Date.now() / 1000),
     actionSource: "website",
-    eventSourceUrl: url.toString(),
+    eventSourceUrl,
     userAgent: request.headers.get("user-agent") ?? undefined,
     ip: clientIpFromRequest(request),
-    referrer: request.headers.get("referer") ?? undefined,
+    referrer: externalReferrer,
     fbp: cookies.fbp,
     fbc: cookies.fbc,
     externalId: cookies.externalId ? await sha256Hex(cookies.externalId) : undefined,
@@ -444,7 +452,7 @@ async function releaseMetaEventClaim(env: RuntimeEnv, event: Pick<QueuedMetaEven
 
 export async function deleteExpiredMetaEventClaims(env: RuntimeEnv): Promise<number> {
   if (!env.DB) return 0;
-  const result = await env.DB.prepare("DELETE FROM meta_event_claims WHERE created_at < datetime('now', '-7 days')").run();
+  const result = await env.DB.prepare("DELETE FROM meta_event_claims WHERE created_at < datetime('now', '-90 days')").run();
   return result.meta?.changes ?? 0;
 }
 
@@ -460,7 +468,7 @@ export async function processConversionQueueBatch(
         testEventCode: message.body.testEventCode
       });
 
-      if (result.status === "sent" || result.errorMessage === "Meta CAPI not configured") {
+      if (result.status === "sent" || result.retryable === false) {
         message.ack();
         continue;
       }
@@ -469,6 +477,35 @@ export async function processConversionQueueBatch(
     } catch {
       message.retry({ delaySeconds: conversionRetryDelaySeconds(message.attempts) });
     }
+  }
+}
+
+export async function processConversionDlqBatch(
+  batch: MessageBatch<ConversionQueueMessage>,
+  env: RuntimeEnv
+): Promise<void> {
+  for (const message of batch.messages) {
+    const body = message.body;
+    if (env.DB && body?.event) {
+      try {
+        await env.DB.prepare(
+          `INSERT INTO capi_dlq (id, event_id, link_id, kind, attempts, payload)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        )
+          .bind(
+            newId("dlq"),
+            body.event.eventId,
+            body.event.linkId,
+            String(body.kind ?? "unknown"),
+            message.attempts,
+            JSON.stringify(body)
+          )
+          .run();
+      } catch (error) {
+        console.error("Failed to archive DLQ event:", error);
+      }
+    }
+    message.ack();
   }
 }
 
@@ -547,7 +584,15 @@ export async function sendMetaBatch(
     getMetaApiVersion(env)
   ]);
   if (!accessToken || !pixelId || events.length === 0) {
-    return { status: "failed", errorMessage: "Meta CAPI not configured" };
+    const result: SendMetaBatchResult = {
+      status: "failed",
+      retryable: false,
+      errorMessage: "Meta CAPI not configured"
+    };
+    if (events.length > 0 && !options.skipRetryLog && env.DB) {
+      await logCapiResult(env, { event: events[0], kind: options.kind ?? "unknown", attempt: options.attempt }, result);
+    }
+    return result;
   }
 
   const url = `https://graph.facebook.com/${apiVersion}/${pixelId}/events`;
@@ -617,6 +662,7 @@ export async function sendMetaBatch(
   } catch (error) {
     const result: SendMetaBatchResult = {
       status: "failed",
+      retryable: true,
       errorMessage: error instanceof Error ? error.message : "Meta CAPI request failed"
     };
     if (!options.skipRetryLog) {
@@ -639,8 +685,10 @@ export async function sendMetaBatch(
   }
 
   if (!response.ok) {
+    const retryable = response.status === 429 || response.status >= 500;
     const result: SendMetaBatchResult = {
       status: "failed",
+      retryable,
       httpStatus: response.status,
       metaTraceId,
       eventsReceived,
@@ -656,6 +704,7 @@ export async function sendMetaBatch(
   if (eventsReceived !== events.length) {
     const result: SendMetaBatchResult = {
       status: "failed",
+      retryable: true,
       httpStatus: response.status,
       metaTraceId,
       eventsReceived,
@@ -861,14 +910,39 @@ function hasCampaignAttribution(attribution: TrackingAttribution): boolean {
   );
 }
 
-function hasSameOriginReferrer(request: Request): boolean {
-  const referrer = request.headers.get("referer");
-  if (!referrer) return false;
+function isSameOriginUrl(rawUrl: string, origin: string): boolean {
   try {
-    return new URL(referrer).origin === new URL(request.url).origin;
+    return new URL(rawUrl).origin === origin;
   } catch {
     return false;
   }
+}
+
+function resolveEventSourceUrl(
+  requestUrl: URL,
+  link: SmartLink,
+  kind: EventKind,
+  attribution?: TrackingAttribution
+): string {
+  // Outbound redirect hits (/out/<slug>/<platform>?eid=...&track_only=1) should report
+  // the canonical landing page URL to Meta so browser Pixel and CAPI agree on event_source_url.
+  if (kind === "click" || kind === "presave" || kind === "subscribe") {
+    const landing = new URL(`/${link.slug}`, requestUrl.origin);
+    for (const key of TRACKING_QUERY_PARAMS) {
+      const fromReq = key === "fbclid" ? queryParamValue(requestUrl, key) : requestUrl.searchParams.get(key);
+      const fromAttr = attribution?.[ATTRIBUTION_KEYS[key]];
+      const val = fromReq || fromAttr;
+      if (val) landing.searchParams.set(key, val);
+    }
+    return landing.toString();
+  }
+  return requestUrl.toString();
+}
+
+function hasSameOriginReferrer(request: Request): boolean {
+  const referrer = request.headers.get("referer");
+  if (!referrer) return false;
+  return isSameOriginUrl(referrer, new URL(request.url).origin);
 }
 
 function encodeAttribution(attribution: TrackingAttribution): string {

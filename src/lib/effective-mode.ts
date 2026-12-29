@@ -1,9 +1,14 @@
 import type { LinkMode, SmartLink } from "@lib/types";
 
+export function effectiveReleaseAt(link: SmartLink): string | null {
+  return link.release_at ?? link.track.release_at ?? null;
+}
+
 export function effectiveLinkMode(link: SmartLink): LinkMode {
   if (link.mode !== "presave") return link.mode;
-  if (!link.track.release_at) return "presave";
-  return new Date(link.track.release_at) <= new Date() ? "live" : "presave";
+  const releaseAt = effectiveReleaseAt(link);
+  if (!releaseAt) return "presave";
+  return new Date(releaseAt) <= new Date() ? "live" : "presave";
 }
 
 export function resolveViewEventName(link: SmartLink): string {

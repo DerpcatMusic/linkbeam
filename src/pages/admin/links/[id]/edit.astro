@@ -23,13 +23,14 @@ if (!link) return Astro.redirect("/admin", 302);
 
 const destinationMap = Object.fromEntries(link.destinations.map((destination) => [destination.platform, destination.url]));
 const artistLabel = link.track.artist_name || "Unknown artist";
-const releaseLocal = toDatetimeLocal(link.track.release_at);
+const releaseAt = link.release_at ?? link.track.release_at;
+const releaseLocal = toDatetimeLocal(releaseAt);
 const baseUrl = publicBaseUrl(env, Astro.request).replace(/\/$/, "");
 const platforms = Object.entries(platformLabels) as Array<[Platform, string]>;
 const artworkSrc = artworkPublicPath(link.track);
 const metadataSourceDefault = link.track.source_url ?? link.destinations.find((destination) => destination.platform === "spotify")?.url ?? link.destinations[0]?.url ?? "";
 const effectiveMode = effectiveLinkMode(link);
-const days = daysUntilRelease(link.track.release_at);
+const days = daysUntilRelease(releaseAt);
 const identityBadges = [
   effectiveMode === "presave"
     ? { label: `Pre-release${days !== null ? ` · ${days}d` : ""}`, variant: "presave" }

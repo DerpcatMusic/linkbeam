@@ -11,6 +11,13 @@ export interface RecordMetricEventInput {
   platform?: string;
   request: Request;
   cookies?: Record<string, string> | ResolvedTrackingCookies;
+  eventId?: string;
+  qualified?: boolean;
+}
+
+export interface RecordMetricEventResult {
+  inserted: boolean;
+  taps: number;
 }
 
 function resolveFbp(request: Request, cookies?: RecordMetricEventInput["cookies"]): string {
@@ -37,8 +44,10 @@ function providedAttribution(cookies?: RecordMetricEventInput["cookies"]): Track
   return {};
 }
 
-export async function recordMetricEvent(env: RuntimeEnv, input: RecordMetricEventInput): Promise<void> {
+export async function recordMetricEvent(env: RuntimeEnv, input: RecordMetricEventInput): Promise<RecordMetricEventResult> {
   const { linkId, kind, platform = "", request, cookies } = input;
+  const qualified = input.qualified ?? true;
+  const eventId = qualified ? (input.eventId?.trim() ?? "") : "";
   const url = new URL(request.url);
   const cf = (request as Request & { cf?: { country?: string } }).cf;
   const country = cf?.country ?? "";
@@ -53,51 +62,80 @@ export async function recordMetricEvent(env: RuntimeEnv, input: RecordMetricEven
   const clientInfo = clientInfoFromRequest(request);
   const day = new Date().toISOString().slice(0, 10);
 
+  const bindings = [
+    newId("met"),
+    day,
+    linkId,
+    kind,
+    platform,
+    country,
+    attribution.utmSource ?? utmSource,
+    utmMedium,
+    utmCampaign,
+    utmContent,
+    utmTerm,
+    visitorHash,
+    fbclidHash,
+    attribution.adId ?? "",
+    attribution.adsetId ?? "",
+    attribution.campaignId ?? "",
+    attribution.placement ?? "",
+    attribution.referrer ?? "",
+    attribution.landingPath ?? url.pathname,
+    clientInfo.deviceType,
+    clientInfo.browserName,
+    clientInfo.browserVersion,
+    clientInfo.osName,
+    clientInfo.osVersion,
+    clientInfo.screenResolution,
+    clientInfo.viewportSize,
+    clientInfo.language,
+    clientInfo.colo,
+    clientInfo.region,
+    clientInfo.city,
+    clientInfo.asn,
+    clientInfo.asOrganization,
+    clientInfo.timezone,
+    clientInfo.httpProtocol,
+    eventId,
+    qualified ? 1 : 0,
+    1
+  ];
+
+  if (eventId) {
+    const row = await env.DB.prepare(
+      `INSERT INTO metric_events (
+         id, day, link_id, kind, platform, country,
+         utm_source, utm_medium, utm_campaign, utm_content, utm_term,
+         visitor_hash, fbclid_hash, ad_id, adset_id, campaign_id, placement, referrer, landing_path,
+         device_type, browser_name, browser_version, os_name, os_version, screen_resolution, viewport_size, language,
+         cf_colo, region, city, asn, as_organization, timezone, http_protocol,
+         event_id, qualified, taps
+       )
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(link_id, kind, event_id) WHERE event_id != ''
+       DO UPDATE SET taps = taps + 1
+       RETURNING taps`
+    )
+      .bind(...bindings)
+      .first<{ taps: number }>();
+    const taps = Number(row?.taps ?? 1);
+    return { inserted: taps === 1, taps };
+  }
+
   await env.DB.prepare(
     `INSERT INTO metric_events (
        id, day, link_id, kind, platform, country,
        utm_source, utm_medium, utm_campaign, utm_content, utm_term,
        visitor_hash, fbclid_hash, ad_id, adset_id, campaign_id, placement, referrer, landing_path,
        device_type, browser_name, browser_version, os_name, os_version, screen_resolution, viewport_size, language,
-       cf_colo, region, city, asn, as_organization, timezone, http_protocol
+       cf_colo, region, city, asn, as_organization, timezone, http_protocol,
+       event_id, qualified, taps
      )
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
-    .bind(
-      newId("met"),
-      day,
-      linkId,
-      kind,
-      platform,
-      country,
-      attribution.utmSource ?? utmSource,
-      utmMedium,
-      utmCampaign,
-      utmContent,
-      utmTerm,
-      visitorHash,
-      fbclidHash,
-      attribution.adId ?? "",
-      attribution.adsetId ?? "",
-      attribution.campaignId ?? "",
-      attribution.placement ?? "",
-      attribution.referrer ?? "",
-      attribution.landingPath ?? url.pathname,
-      clientInfo.deviceType,
-      clientInfo.browserName,
-      clientInfo.browserVersion,
-      clientInfo.osName,
-      clientInfo.osVersion,
-      clientInfo.screenResolution,
-      clientInfo.viewportSize,
-      clientInfo.language,
-      clientInfo.colo,
-      clientInfo.region,
-      clientInfo.city,
-      clientInfo.asn,
-      clientInfo.asOrganization,
-      clientInfo.timezone,
-      clientInfo.httpProtocol
-    )
+    .bind(...bindings)
     .run();
+
+  return { inserted: qualified, taps: 1 };
 }

@@ -118,6 +118,8 @@ export async function countSentCapiConversions(
      FROM capi_log
      WHERE link_id = ? AND created_at > ? AND status = 'sent'
        AND (kind LIKE 'click%' OR kind = 'click' OR kind LIKE 'presave%' OR kind = 'presave')
+       AND event_id NOT LIKE '%_stream'
+       AND event_id NOT LIKE '%_paid'
        AND json_extract(payload, '$.eventName') IN (?, 'Stream_Click', 'Lead')`
   )
     .bind(linkId, capiCutoffIso(days), clickEventName)
@@ -287,4 +289,22 @@ export async function getRetryableCapiLogs(env: RuntimeEnv): Promise<CapiLogRow[
   const query = buildCapiRetryQuery();
   const result = await env.DB.prepare(query.sql).bind(...query.bindings).all<CapiLogRow>();
   return result.results ?? [];
+}
+
+/**
+ * Scrub raw IP and User-Agent from capi_log payloads older than `days` (default 30d)
+ * while retaining aggregate event metadata for reporting.
+ */
+export async function scrubExpiredCapiLogPii(env: RuntimeEnv, days = 30): Promise<number> {
+  if (!env.DB) return 0;
+  const cutoff = capiCutoffIso(days);
+  const result = await env.DB.prepare(
+    `UPDATE capi_log
+     SET payload = json_remove(payload, '$.ip', '$.userAgent')
+     WHERE created_at < ?
+       AND (json_extract(payload, '$.ip') IS NOT NULL OR json_extract(payload, '$.userAgent') IS NOT NULL)`
+  )
+    .bind(cutoff)
+    .run();
+  return result.meta?.changes ?? 0;
 }

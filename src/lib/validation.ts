@@ -49,6 +49,8 @@ export const linkBodySchema = z.object({
   spotifyOpenBehavior: z.enum(["web", "playlist_context", "app_first"]).optional(),
   spotifyContextUrl: z.url().or(z.literal("")).nullable().optional(),
   status: z.enum(["draft", "published", "archived"]).optional(),
+  releaseKey: z.string().nullable().optional(),
+  upc: z.string().nullable().optional(),
   releaseAt: z.string().nullable().optional(),
   pageBackgroundStyle: z.enum(PAGE_BACKGROUND_STYLES).optional(),
   buttonStyle: z.enum(BUTTON_STYLES).optional(),
@@ -56,6 +58,23 @@ export const linkBodySchema = z.object({
 }).refine((data) => !data.learningClickEventName || data.learningClickEventName !== data.clickEventName, {
   message: "Learning event must differ from the primary click event.",
   path: ["learningClickEventName"]
+});
+
+export const upsertReleaseBodySchema = z.object({
+  releaseKey: z.string().min(1),
+  slug: z.string().min(1),
+  linkName: z.string().min(1).optional(),
+  upc: z.string().nullable().optional(),
+  isrc: z.string().nullable().optional(),
+  title: z.string().min(1),
+  artistName: z.string().min(1),
+  artistNames: z.array(z.string()).optional(),
+  artworkUrl: z.url().nullable().optional(),
+  releaseAt: z.string().nullable().optional(),
+  mode: z.enum(["presave", "live"]).default("presave"),
+  status: z.enum(["draft", "published", "archived"]).default("published"),
+  spotifyOpenBehavior: z.enum(["web", "playlist_context", "app_first"]).optional(),
+  destinations: destinationsSchema.default({})
 });
 
 export const subscribeBodySchema = z.object({

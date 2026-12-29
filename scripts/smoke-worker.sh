@@ -16,7 +16,7 @@ cleanup() {
 trap cleanup EXIT
 
 bun run build
-bunx wrangler d1 migrations apply DB --local --config dist/server/wrangler.json
+CI=true bunx wrangler d1 migrations apply DB --local --config dist/server/wrangler.json
 bunx wrangler dev --config dist/server/wrangler.json --ip "${HOST}" --port "${PORT}" >"${LOG_FILE}" 2>&1 &
 WORKER_PID=$!
 

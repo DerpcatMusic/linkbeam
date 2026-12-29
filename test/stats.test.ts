@@ -287,7 +287,7 @@ describe("funnel + hourly + heatmap analytics", () => {
       { label: "summer-drop", count: 8, share: 0.8 },
       { label: "teaser", count: 2, share: 0.2 }
     ]);
-    expect(calls[0].sql).toContain("kind = 'click'");
+    expect(calls[0].sql).toContain("kind IN ('click', 'presave') AND qualified = 1");
     expect(calls[0].sql).toContain("utm_campaign");
     await getAdBreakdown(env, "lnk_1", 30);
     expect(calls[1].sql).toContain("ad_id");

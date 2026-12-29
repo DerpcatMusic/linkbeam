@@ -1,6 +1,6 @@
 import type { APIRoute } from "astro";
-import { importOdesli } from "@lib/platforms/odesli";
-import { backfillDestinations } from "@lib/platforms/backfill";
+import { importTrackFromInput } from "@lib/platforms";
+import { getRuntimeEnv } from "@lib/runtime";
 import { badRequest, json } from "@lib/http";
 import { platformLabels, type Platform } from "@lib/types";
 
@@ -20,7 +20,8 @@ const DISPLAY_ORDER: Platform[] = [
 
 // Public demo resolver: turns one music URL into working destination links.
 // No auth, no DB writes; used by the marketing page's live example.
-export const GET: APIRoute = async ({ url }) => {
+export const GET: APIRoute = async (context) => {
+  const { url } = context;
   const target = url.searchParams.get("url")?.trim();
   if (!target) return badRequest("Add a ?url= music link.");
 
@@ -35,8 +36,8 @@ export const GET: APIRoute = async ({ url }) => {
   }
 
   try {
-    const imported = await importOdesli(parsed.toString());
-    const filled = await backfillDestinations(imported);
+    const env = getRuntimeEnv(context);
+    const filled = await importTrackFromInput(env, parsed.toString());
     const destinations = DISPLAY_ORDER.filter((platform) => filled.destinations[platform]).map(
       (platform) => ({
         platform,

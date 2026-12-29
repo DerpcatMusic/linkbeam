@@ -117,7 +117,10 @@ describe("createLink", () => {
       null,
       "blur",
       "monochrome",
-      expect.stringContaining('"aurora"')
+      expect.stringContaining('"aurora"'),
+      null,
+      null,
+      null
     ]);
   });
 
@@ -138,18 +141,21 @@ describe("createLink", () => {
     await createLink(env, input);
 
     const insert = calls.find((call) => call.sql.includes("INSERT INTO links"));
-    expect(insert?.bindings.slice(-7)).toEqual([
+    expect(insert?.bindings.slice(-10)).toEqual([
       "app_first",
       "spotify:playlist:abc123456789",
       "Stream_Click_Paid",
       "Stream_Click",
       "blur",
       "monochrome",
-      expect.stringContaining('"ascii"')
+      expect.stringContaining('"ascii"'),
+      null,
+      null,
+      null
     ]);
   });
 
-  it("persists releaseAt onto the existing track when creating a link", async () => {
+  it("persists releaseAt onto the link row without overwriting the shared track", async () => {
     const { env, calls } = makeEnv();
 
     const input = {
@@ -157,14 +163,17 @@ describe("createLink", () => {
       slug: "launch",
       trackId: "trk_existing",
       mode: "presave",
+      releaseKey: "artist-launch-single",
+      upc: "199000000001",
       releaseAt: "2026-08-01T10:00:00.000Z",
       destinations: { spotify: "https://open.spotify.com/track/123" }
     } as Parameters<typeof createLink>[1] & { releaseAt: string };
 
     await createLink(env, input);
 
-    const update = calls.find((call) => call.sql.includes("UPDATE tracks SET release_at = ?"));
-    expect(update?.bindings).toEqual(["2026-08-01T10:00:00.000Z", "trk_existing"]);
+    const insert = calls.find((call) => call.sql.includes("INSERT INTO links"));
+    expect(insert?.bindings.slice(-3)).toEqual(["artist-launch-single", "199000000001", "2026-08-01T10:00:00.000Z"]);
+    expect(calls.find((call) => call.sql.includes("UPDATE tracks SET release_at"))).toBeUndefined();
   });
 });
 

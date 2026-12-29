@@ -15,6 +15,7 @@ const env = getRuntimeEnv(Astro);
 const slug = Astro.params.slug ?? "";
 const preview = Astro.url.searchParams.get("preview") === "1";
 const embedded = Astro.url.searchParams.get("embed") === "1";
+const isDemo = embedded || Astro.url.searchParams.get("demo") === "1";
 
 let link = null;
 let isDraftPreview = false;
@@ -40,7 +41,7 @@ const effectiveMode = effectiveLinkMode(link);
 const pageViewEventId = createEventId("view", link, "pageview");
 let hashedExternalId: string | undefined;
 const pixelId = await getMetaPixelId(env);
-const trackTracking = !isDraftPreview && !isBot(Astro.request);
+const trackTracking = !isDraftPreview && !isDemo && !isBot(Astro.request);
 const clientHintHeaders = [
   "Sec-CH-UA",
   "Sec-CH-UA-Mobile",
@@ -114,7 +115,9 @@ const destinationRows = sortedDestinations.map((destination) => {
     ...metaEvent,
     method: metaPixelMethod(metaEvent.eventName)
   }));
-  const outboundSuffix = trackingQuerySuffix(Astro.url, { eid: clickEventId });
+  const outboundSuffix = isDemo
+    ? "?demo=1"
+    : trackingQuerySuffix(Astro.url, { eid: clickEventId });
   const cta = preReleaseDestinationLabel(destination.label, effectiveMode);
   const fallbackUrl = spotifyDestinationUrl(link, destination);
   const appUri = !isPresave && destination.platform === "spotify" && link.spotify_open_behavior === "app_first"
@@ -149,6 +152,21 @@ const destinationRows = sortedDestinations.map((destination) => {
   };
 });
 
+const subscribeEventPayload = {
+  action: "subscribe",
+  content_name: link.track.title,
+  content_category: "music",
+  content_ids: [link.track.isrc ?? link.slug],
+  content_type: "music",
+  artist: link.track.artist_name,
+  artists: link.track.artist_names,
+  song_name: link.track.title,
+  slug: link.slug,
+  link_type: "pre_release",
+  value: conversionValue,
+  currency: conversionCurrency
+};
+
 const fanDestinations = destinationRows.map((row) => ({
   platform: row.destination.platform,
   cta: row.cta,
@@ -179,7 +197,7 @@ const fanDestinations = destinationRows.map((row) => ({
     isrc={link.track.isrc}
     artworkUrl={artwork}
     paletteJson={link.track.palette}
-    releaseAt={link.track.release_at}
+    releaseAt={link.release_at ?? link.track.release_at}
     effectiveMode={effectiveMode}
     pageBackgroundStyle={pageBackgroundStyle}
     buttonStyle={buttonStyle}
@@ -192,7 +210,7 @@ const fanDestinations = destinationRows.map((row) => ({
 
   {pixelScript && <script is:inline set:html={pixelScript}></script>}
 
-  {trackTracking && pixelId && (
+  {trackTracking && (
     <script is:inline>
       function collectClickDeviceParams() {
         const screenWidth = Math.round(window.screen?.width || 0);
@@ -208,9 +226,65 @@ const fanDestinations = destinationRows.map((row) => ({
         };
       }
 
+      const tappedPlatforms = new Set();
+      let pageLoadedAt = Date.now();
+      const EID_STALE_MS = 30 * 60 * 1000;
+
+      function freshEventToken() {
+        try {
+          if (window.crypto?.randomUUID) return window.crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+        } catch {}
+        return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+      }
+
+      function refreshPageEventIds() {
+        pageLoadedAt = Date.now();
+        tappedPlatforms.clear();
+        document.querySelectorAll("a[data-track-click]").forEach((anchor) => {
+          try {
+            const url = new URL(anchor.href, window.location.origin);
+            const prevEid = url.searchParams.get("eid");
+            if (!prevEid) return;
+            const prefix = prevEid.slice(0, prevEid.lastIndexOf("_") + 1);
+            const nextEid = `${prefix}${freshEventToken()}`;
+            url.searchParams.set("eid", nextEid);
+            anchor.href = url.toString();
+            const metaEvents = JSON.parse(anchor.dataset.metaEvents || "[]");
+            for (const metaEvent of metaEvents) {
+              if (metaEvent.eventId === prevEid) metaEvent.eventId = nextEid;
+              else if (metaEvent.eventId === `${prevEid}_stream`) metaEvent.eventId = `${nextEid}_stream`;
+            }
+            anchor.dataset.metaEvents = JSON.stringify(metaEvents);
+          } catch {}
+        });
+      }
+
+      window.addEventListener("pageshow", (event) => {
+        if (event.persisted) refreshPageEventIds();
+      });
+
       document.addEventListener("click", (event) => {
         const anchor = event.target?.closest?.("a[data-track-click]");
         if (!anchor) return;
+
+        if (Date.now() - pageLoadedAt > EID_STALE_MS) {
+          refreshPageEventIds();
+        }
+
+        const platformKey = anchor.dataset.fallbackUrl || anchor.pathname || anchor.href;
+        const alreadyTapped = tappedPlatforms.has(platformKey);
+        const appUri = anchor.dataset.appUri;
+
+        // Second tap on the same platform in one page view: skip duplicate Pixel & server
+        // writes and go straight to the reliable HTTPS fallback so stalled app launches recover.
+        if (alreadyTapped) {
+          if (appUri && anchor.dataset.fallbackUrl) {
+            event.preventDefault();
+            window.location.href = anchor.dataset.fallbackUrl;
+          }
+          return;
+        }
+        tappedPlatforms.add(platformKey);
 
         function withDeviceParams(rawHref, extra = {}) {
           const url = new URL(rawHref, window.location.origin);
@@ -251,7 +325,6 @@ const fanDestinations = destinationRows.map((row) => ({
           // Server tracking still records the tap if event metadata is malformed.
         }
 
-        const appUri = anchor.dataset.appUri;
         if (!appUri) return;
 
         event.preventDefault();
@@ -285,7 +358,7 @@ const fanDestinations = destinationRows.map((row) => ({
   )}
 
   {isPresave && (
-    <script is:inline define:vars={{ linkId: link.id }}>
+    <script is:inline define:vars={{ linkId: link.id, subscribeEventPayload }}>
       const form = document.querySelector("#subscribeForm");
       const status = document.querySelector("#subscribeStatus");
       form?.addEventListener("submit", async (event) => {
@@ -300,7 +373,7 @@ const fanDestinations = destinationRows.map((row) => ({
         });
         const data = await response.json().catch(() => ({}));
         if (response.ok && data.created && data.eventId && typeof window.fbq === "function") {
-          fbq("track", "CompleteRegistration", {}, { eventID: data.eventId });
+          fbq("track", "CompleteRegistration", subscribeEventPayload, { eventID: data.eventId });
         }
         if (status) {
           status.textContent = response.ok
