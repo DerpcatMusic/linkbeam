@@ -1,6 +1,5 @@
 import { createLink, getLinkBySlug, getPublishedLink, publishLink, upsertTrackFromImport } from "@lib/db";
-import { backfillDestinations } from "@lib/platforms/backfill";
-import { importOdesli } from "@lib/platforms/odesli";
+import { importTrackFromInput } from "@lib/platforms";
 import type { ImportedTrack, Platform, SmartLink } from "@lib/types";
 import type { RuntimeEnv } from "@lib/runtime";
 
@@ -19,10 +18,10 @@ export async function ensureDemoSmartLink(env: RuntimeEnv): Promise<SmartLink> {
     return publishLink(env, existing.id);
   }
 
-  const imported = await demoImport();
+  const imported = await demoImport(env);
   const destinations = orderedDestinations(imported.destinations);
   if (Object.keys(destinations).length === 0) {
-    throw new Error("Demo Odesli lookup returned no streaming destinations.");
+    throw new Error("Demo track lookup returned no streaming destinations.");
   }
 
   const track = await upsertTrackFromImport(env, imported);
@@ -46,9 +45,14 @@ export async function ensureDemoSmartLink(env: RuntimeEnv): Promise<SmartLink> {
   }
 }
 
-async function demoImport(): Promise<ImportedTrack> {
+async function demoImport(env: RuntimeEnv): Promise<ImportedTrack> {
   try {
-    return await backfillDestinations(await importOdesli(DEMO_SOURCE_URL));
+    const imported = await importTrackFromInput(env, DEMO_SOURCE_URL);
+    return {
+      ...DEMO_FALLBACK,
+      ...imported,
+      destinations: { ...DEMO_FALLBACK.destinations, ...imported.destinations }
+    };
   } catch {
     return DEMO_FALLBACK;
   }
@@ -71,7 +75,6 @@ const DEMO_FALLBACK: ImportedTrack = {
   artworkUrl: "https://i.scdn.co/image/ab67616d0000b273860b5181544d4e7f2f51287a",
   destinations: {
     spotify: DEMO_SOURCE_URL,
-    youtube: "https://music.youtube.com/search?q=Derpcat%2C%20PVTHOS%20Demon%20Cake",
     amazon: "https://music.amazon.com/albums/B0F234R36M?trackAsin=B0F233BPNF",
     deezer: "https://www.deezer.com/track/3328875301",
     tidal: "https://listen.tidal.com/track/425300461"

@@ -13,7 +13,7 @@ import { platformLabels } from "@lib/types";
 import type { RuntimeEnv } from "@lib/runtime";
 import { defaultSpotifyOpenBehavior } from "@lib/spotify-links";
 
-const PUBLISHED_LINK_TTL = 60;
+const PUBLISHED_LINK_TTL = 3600;
 
 type LinkRow = {
   id: string;
@@ -32,6 +32,9 @@ type LinkRow = {
   page_background_style?: string | null;
   button_style?: string | null;
   page_style_options?: string | null;
+  release_key?: string | null;
+  upc?: string | null;
+  release_at?: string | null;
   created_at: string;
   updated_at: string;
   published_at: string | null;
@@ -65,6 +68,12 @@ export async function getLinkBySlug(env: RuntimeEnv, slug: string, publishedOnly
 
 export async function getLinkById(env: RuntimeEnv, id: string): Promise<SmartLink | null> {
   const row = await env.DB.prepare("SELECT * FROM links WHERE id = ?").bind(id).first<LinkRow>();
+  if (!row) return null;
+  return hydrateLink(env, row);
+}
+
+export async function getLinkByReleaseKey(env: RuntimeEnv, releaseKey: string): Promise<SmartLink | null> {
+  const row = await env.DB.prepare("SELECT * FROM links WHERE release_key = ?").bind(releaseKey).first<LinkRow>();
   if (!row) return null;
   return hydrateLink(env, row);
 }
@@ -145,6 +154,8 @@ export async function createLink(env: RuntimeEnv, input: {
   mode: LinkMode;
   destinations: Partial<Record<Platform, string>>;
   status?: SmartLink["status"];
+  releaseKey?: string | null;
+  upc?: string | null;
   releaseAt?: string | null;
   spotifyOpenBehavior?: SmartLink["spotify_open_behavior"];
   spotifyContextUrl?: string | null;
@@ -165,9 +176,10 @@ export async function createLink(env: RuntimeEnv, input: {
     `INSERT INTO links (
        id, track_id, link_name, slug, mode, status, published_at,
        spotify_open_behavior, spotify_context_url, paid_click_event_name, learning_click_event_name,
-       page_background_style, button_style, page_style_options
+       page_background_style, button_style, page_style_options,
+       release_key, upc, release_at
      )
-     VALUES (?, ?, ?, ?, ?, ?, ${publishedAt}, ?, ?, ?, ?, ?, ?, ?)`
+     VALUES (?, ?, ?, ?, ?, ?, ${publishedAt}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
     .bind(
       id,
@@ -182,16 +194,12 @@ export async function createLink(env: RuntimeEnv, input: {
       input.learningClickEventName ?? null,
       input.pageBackgroundStyle ?? DEFAULT_PAGE_BACKGROUND_STYLE,
       input.buttonStyle ?? DEFAULT_BUTTON_STYLE,
-      styleOptions
+      styleOptions,
+      emptyToNull(input.releaseKey),
+      emptyToNull(input.upc),
+      emptyToNull(input.releaseAt)
     )
     .run();
-  if (input.releaseAt !== undefined) {
-    await env.DB.prepare(
-      `UPDATE tracks SET release_at = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`
-    )
-      .bind(input.releaseAt, input.trackId)
-      .run();
-  }
   await replaceDestinations(env, id, input.destinations);
   const link = await getLinkById(env, id);
   if (!link) throw new Error("Link creation failed.");
@@ -209,6 +217,8 @@ export async function updateLink(env: RuntimeEnv, id: string, input: {
   viewEventName?: string;
   clickEventName?: string | null;
   status?: SmartLink["status"];
+  releaseKey?: string | null;
+  upc?: string | null;
   releaseAt?: string | null;
   spotifyOpenBehavior?: SmartLink["spotify_open_behavior"];
   spotifyContextUrl?: string | null;
@@ -236,6 +246,18 @@ export async function updateLink(env: RuntimeEnv, id: string, input: {
   if (input.status !== undefined) {
     sets.push("status = ?");
     bindings.push(input.status);
+  }
+  if (input.releaseKey !== undefined) {
+    sets.push("release_key = ?");
+    bindings.push(emptyToNull(input.releaseKey));
+  }
+  if (input.upc !== undefined) {
+    sets.push("upc = ?");
+    bindings.push(emptyToNull(input.upc));
+  }
+  if (input.releaseAt !== undefined) {
+    sets.push("release_at = ?");
+    bindings.push(emptyToNull(input.releaseAt));
   }
   if (input.spotifyOpenBehavior !== undefined) {
     sets.push("spotify_open_behavior = ?");
@@ -272,14 +294,6 @@ export async function updateLink(env: RuntimeEnv, id: string, input: {
 
   bindings.push(id);
   await env.DB.prepare(`UPDATE links SET ${sets.join(", ")} WHERE id = ?`).bind(...bindings).run();
-
-  if (input.releaseAt !== undefined) {
-    await env.DB.prepare(
-      `UPDATE tracks SET release_at = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`
-    )
-      .bind(input.releaseAt, old.track_id)
-      .run();
-  }
 
   await replaceDestinations(env, id, input.destinations);
   await purgeLinkCache(env, old.slug);
@@ -397,12 +411,35 @@ export async function purgeTrackLinkCaches(env: RuntimeEnv, trackId: string): Pr
   await Promise.all((result.results ?? []).map((row) => purgeLinkCache(env, row.slug)));
 }
 
+export interface SitemapLinkRow {
+  slug: string;
+  mode: LinkMode;
+  release_at: string | null;
+  track_release_at: string | null;
+  updated_at: string;
+  published_at: string | null;
+}
+
+export async function listPublishedLinksForSitemap(env: RuntimeEnv): Promise<SitemapLinkRow[]> {
+  const result = await env.DB.prepare(
+    `SELECT l.slug, l.mode, l.release_at, t.release_at AS track_release_at, l.updated_at, l.published_at
+     FROM links l
+     JOIN tracks t ON t.id = l.track_id
+     WHERE l.status = 'published'
+     ORDER BY COALESCE(l.published_at, l.updated_at) DESC
+     LIMIT 1000`
+  ).all<SitemapLinkRow>();
+  return result.results ?? [];
+}
+
 async function hydrateLink(env: RuntimeEnv, row: LinkRow): Promise<SmartLink | null> {
-  const track = await getTrackById(env, row.track_id);
+  const [track, destinations] = await Promise.all([
+    getTrackById(env, row.track_id),
+    env.DB.prepare("SELECT * FROM destinations WHERE link_id = ? ORDER BY sort_order ASC")
+      .bind(row.id)
+      .all<Destination>()
+  ]);
   if (!track) return null;
-  const destinations = await env.DB.prepare("SELECT * FROM destinations WHERE link_id = ? ORDER BY sort_order ASC")
-    .bind(row.id)
-    .all<Destination>();
 
   return {
     id: row.id,
@@ -420,6 +457,9 @@ async function hydrateLink(env: RuntimeEnv, row: LinkRow): Promise<SmartLink | n
     page_background_style: normalizePageBackgroundStyle(row.page_background_style),
     button_style: normalizeButtonStyle(row.button_style),
     page_style_options: parsePageStyleOptionsJson(row.page_style_options),
+    release_key: row.release_key ?? null,
+    upc: row.upc ?? null,
+    release_at: row.release_at ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at,
     published_at: row.published_at,
@@ -429,22 +469,24 @@ async function hydrateLink(env: RuntimeEnv, row: LinkRow): Promise<SmartLink | n
 }
 
 async function getTrackById(env: RuntimeEnv, id: string): Promise<Track | null> {
-  const row = await env.DB.prepare(
-    `SELECT tracks.*, COALESCE(artists.name, '') AS artist_name
-     FROM tracks LEFT JOIN artists ON artists.id = tracks.artist_id
-     WHERE tracks.id = ?`
-  )
-    .bind(id)
-    .first<Track>();
+  const [row, artistRows] = await Promise.all([
+    env.DB.prepare(
+      `SELECT tracks.*, COALESCE(artists.name, '') AS artist_name
+       FROM tracks LEFT JOIN artists ON artists.id = tracks.artist_id
+       WHERE tracks.id = ?`
+    )
+      .bind(id)
+      .first<Track>(),
+    env.DB.prepare(
+      `SELECT artists.name
+       FROM track_artists JOIN artists ON artists.id = track_artists.artist_id
+       WHERE track_artists.track_id = ?
+       ORDER BY track_artists.sort_order ASC`
+    )
+      .bind(id)
+      .all<{ name: string }>()
+  ]);
   if (!row) return null;
-  const artistRows = await env.DB.prepare(
-    `SELECT artists.name
-     FROM track_artists JOIN artists ON artists.id = track_artists.artist_id
-     WHERE track_artists.track_id = ?
-     ORDER BY track_artists.sort_order ASC`
-  )
-    .bind(id)
-    .all<{ name: string }>();
   const artistNames = (artistRows.results ?? []).map((artist) => artist.name);
   row.artist_names = artistNames.length > 0 ? artistNames : row.artist_name ? [row.artist_name] : [];
   row.artist_name = row.artist_names.join(", ");

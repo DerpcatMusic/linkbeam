@@ -54,8 +54,8 @@ interface MetaInsightApiRow {
   cost_per_action_type?: MetaActionRow[];
 }
 
-function insightsCacheKey(adAccountId: string, days: number): string {
-  return `meta-insights:${adAccountId}:${days}`;
+function insightsCacheKey(adAccountId: string, days: number, eventName: string): string {
+  return `meta-insights:${adAccountId}:${days}:${eventName.toLowerCase()}`;
 }
 
 function insightDateRange(days: number): { since: string; until: string } {
@@ -81,16 +81,55 @@ export function matchesConversionAction(actionType: string, eventName: string): 
   return normalized.endsWith(`.${target}`) || normalized.includes(`_${target}`);
 }
 
-export function actionCount(actions: MetaActionRow[] | undefined, eventName: string): number {
-  if (!actions?.length) return 0;
-  return actions
-    .filter((row) => row.action_type && matchesConversionAction(row.action_type, eventName))
-    .reduce((sum, row) => sum + Number(row.value ?? 0), 0);
+function actionPriority(actionType: string, eventName: string): number {
+  const normalized = actionType.toLowerCase();
+  const target = eventName.toLowerCase();
+  if (target === "viewcontent") {
+    if (normalized === "offsite_conversion.fb_pixel_view_content") return 1;
+    if (normalized === "omni_view_content") return 2;
+    if (normalized === "view_content") return 3;
+    if (normalized === "viewcontent") return 4;
+  }
+  if (target === "lead") {
+    if (normalized === "offsite_conversion.fb_pixel_lead") return 1;
+    if (normalized === "omni_lead") return 2;
+    if (normalized === "lead") return 3;
+  }
+  if (normalized === `offsite_conversion.custom.${target}`) return 1;
+  if (normalized === target) return 2;
+  if (normalized.endsWith(`.${target}`)) return 3;
+  if (normalized.includes(`_${target}`)) return 4;
+  return 5;
 }
 
-export function costPerAction(actions: MetaActionRow[] | undefined, eventName: string): number | null {
+export function selectConversionAction(
+  actions: MetaActionRow[] | undefined,
+  eventName: string
+): MetaActionRow | undefined {
+  if (!actions?.length) return undefined;
+  const matching = actions.filter((row) => row.action_type && matchesConversionAction(row.action_type, eventName));
+  if (matching.length === 0) return undefined;
+  matching.sort(
+    (left, right) => actionPriority(left.action_type ?? "", eventName) - actionPriority(right.action_type ?? "", eventName)
+  );
+  return matching[0];
+}
+
+export function actionCount(actions: MetaActionRow[] | undefined, eventName: string): number {
+  const chosen = selectConversionAction(actions, eventName);
+  const value = chosen?.value ? Number(chosen.value) : 0;
+  return Number.isFinite(value) ? value : 0;
+}
+
+export function costPerAction(
+  actions: MetaActionRow[] | undefined,
+  eventName: string,
+  preferredActionType?: string
+): number | null {
   if (!actions?.length) return null;
-  const row = actions.find((item) => item.action_type && matchesConversionAction(item.action_type, eventName));
+  const row = preferredActionType
+    ? actions.find((item) => item.action_type === preferredActionType) ?? selectConversionAction(actions, eventName)
+    : selectConversionAction(actions, eventName);
   const value = row?.value ? Number(row.value) : NaN;
   return Number.isFinite(value) ? value : null;
 }
@@ -98,7 +137,8 @@ export function costPerAction(actions: MetaActionRow[] | undefined, eventName: s
 function parseInsightRow(row: MetaInsightApiRow, eventName: string): MetaCampaignInsightRow | null {
   const campaignId = row.campaign_id?.trim();
   if (!campaignId) return null;
-  const metaResults = actionCount(row.actions, eventName);
+  const selectedAction = selectConversionAction(row.actions, eventName);
+  const metaResults = selectedAction?.value ? Number(selectedAction.value) : 0;
   const spend = Number(row.spend ?? 0);
   return {
     campaignId,
@@ -106,8 +146,8 @@ function parseInsightRow(row: MetaInsightApiRow, eventName: string): MetaCampaig
     spend: Number.isFinite(spend) ? spend : 0,
     impressions: Number(row.impressions ?? 0),
     clicks: Number(row.clicks ?? 0),
-    metaResults,
-    costPerResult: costPerAction(row.cost_per_action_type, eventName)
+    metaResults: Number.isFinite(metaResults) ? metaResults : 0,
+    costPerResult: costPerAction(row.cost_per_action_type, eventName, selectedAction?.action_type)
   };
 }
 
@@ -144,7 +184,7 @@ export async function getMetaAdsInsights(env: RuntimeEnv, days: number, eventNam
   const [adAccountId, accessToken] = await Promise.all([getMetaAdAccountId(env), getMetaAccessToken(env)]);
   if (!adAccountId || !accessToken) return null;
 
-  const cacheKey = insightsCacheKey(adAccountId, days);
+  const cacheKey = insightsCacheKey(adAccountId, days, eventName);
   const cached = await env.LINK_CACHE.get(cacheKey);
   if (cached) {
     try {

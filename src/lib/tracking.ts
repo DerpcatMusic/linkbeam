@@ -4,7 +4,7 @@ import { isBot } from "@lib/bots";
 import { effectiveLinkMode } from "@lib/effective-mode";
 import { getMetaAccessToken, getMetaApiVersion, getMetaConversionValue, getMetaCurrency, getMetaPixelId } from "@lib/settings";
 import type { RuntimeEnv } from "@lib/runtime";
-import type { SmartLink } from "@lib/types";
+import { platformLabels, type Platform, type SmartLink } from "@lib/types";
 
 export type EventKind = "view" | "click" | "presave" | "subscribe";
 
@@ -42,6 +42,7 @@ export interface QueuedMetaEvent {
 
 export interface SendMetaBatchResult {
   status: "sent" | "failed";
+  retryable?: boolean;
   httpStatus?: number;
   metaTraceId?: string;
   eventsReceived?: number;
@@ -73,8 +74,32 @@ export interface DeviceHints {
 
 const META_COOKIE_MAX_AGE = 7776000;
 const ATTRIBUTION_COOKIE_MAX_AGE = 2592000;
+const DSP_COOKIE_MAX_AGE = 15552000;
 const VISITOR_COOKIE_NAME = "_dg_vid";
 const ATTRIBUTION_COOKIE_NAME = "_dg_attr";
+export const DSP_COOKIE_NAME = "_dg_dsp";
+
+const VALID_PLATFORMS = new Set<string>(Object.keys(platformLabels));
+
+export function preferredPlatformFromRequest(request: Request): Platform | undefined {
+  const cookies = parseCookies(request.headers.get("cookie") ?? "");
+  const raw = cookies[DSP_COOKIE_NAME]?.trim();
+  return raw && VALID_PLATFORMS.has(raw) ? (raw as Platform) : undefined;
+}
+
+export function preferredPlatformCookie(platform: Platform): TrackingCookie {
+  return {
+    name: DSP_COOKIE_NAME,
+    value: platform,
+    maxAge: DSP_COOKIE_MAX_AGE,
+    httpOnly: false
+  };
+}
+
+export function visitorIdFromRequest(request: Request): string | undefined {
+  const cookies = parseCookies(request.headers.get("cookie") ?? "");
+  return cookies[VISITOR_COOKIE_NAME] || undefined;
+}
 
 const STANDARD_META_EVENTS = new Set([
   "AddPaymentInfo",
@@ -216,13 +241,21 @@ export function formatTrackingCookieHeaders(request: Request, cookies: TrackingC
   );
 }
 
-export function getMetaCookiesToSet(request: Request): TrackingCookie[] {
+export interface MetaCookieOptions {
+  refreshVisitorId?: boolean;
+}
+
+export function getMetaCookiesToSet(request: Request, options: MetaCookieOptions = {}): TrackingCookie[] {
   const cookies = parseCookies(request.headers.get("cookie") ?? "");
   const result: TrackingCookie[] = [];
   const url = new URL(request.url);
 
   if (!cookies._fbp) result.push({ name: "_fbp", value: generateFbp() });
-  if (!cookies[VISITOR_COOKIE_NAME]) result.push({ name: VISITOR_COOKIE_NAME, value: generateVisitorId(), httpOnly: true });
+  if (!cookies[VISITOR_COOKIE_NAME]) {
+    result.push({ name: VISITOR_COOKIE_NAME, value: generateVisitorId(), httpOnly: true });
+  } else if (options.refreshVisitorId) {
+    result.push({ name: VISITOR_COOKIE_NAME, value: cookies[VISITOR_COOKIE_NAME], maxAge: META_COOKIE_MAX_AGE, httpOnly: true });
+  }
 
   const fbclid = queryParamValue(url, "fbclid");
   if (fbclid && (!cookies._fbc || fbclidFromFbc(cookies._fbc) !== fbclid)) {
@@ -232,8 +265,18 @@ export function getMetaCookiesToSet(request: Request): TrackingCookie[] {
 
   const attribution = attributionFromRequest(request);
   const storedAttribution = decodeAttribution(cookies[ATTRIBUTION_COOKIE_NAME]);
-  const preserveStoredAttribution = hasCampaignAttribution(storedAttribution) && hasSameOriginReferrer(request);
-  if (!preserveStoredAttribution && (hasCampaignAttribution(attribution) || (!cookies[ATTRIBUTION_COOKIE_NAME] && hasAttribution(attribution)))) {
+  const sameOrigin = hasSameOriginReferrer(request);
+  const externalRef = hasExternalReferrer(request);
+  const hasStored = hasAttribution(storedAttribution);
+
+  // Same-origin navigations (/out/..., /api/view, /api/subscribe) never overwrite stored
+  // referrer or landingPath. A fresh external referrer without campaign params starts a
+  // clean touch and replaces any stale stored campaign (while _fbc persists separately).
+  const shouldUpdateAttribution = sameOrigin
+    ? !hasStored && hasCampaignAttribution(attribution)
+    : hasCampaignAttribution(attribution) || externalRef || (!cookies[ATTRIBUTION_COOKIE_NAME] && hasAttribution(attribution));
+
+  if (shouldUpdateAttribution) {
     result.push({
       name: ATTRIBUTION_COOKIE_NAME,
       value: encodeAttribution(attribution),
@@ -264,11 +307,14 @@ export function buildPixelScript(options: PixelScriptOptions): string {
     ? `${JSON.stringify(pixelId)}, ${JSON.stringify({ external_id: externalId })}`
     : JSON.stringify(pixelId);
   return `
-!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+!function(f,b,e,v,n){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
 n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
-n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
-t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window, document,'script',
-'https://connect.facebook.net/en_US/fbevents.js');
+n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];
+var load=function(){if(n._s)return;n._s=1;var t=b.createElement(e);t.async=!0;
+t.src=v;var s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)};
+var schedule=function(){if(f.requestIdleCallback){f.requestIdleCallback(load,{timeout:1500})}else{f.setTimeout(load,150)}};
+if(b.readyState==='complete'){schedule()}else{f.addEventListener('load',schedule,{once:true})}
+}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');
 fbq('init', ${initArgs});
 fbq('track', 'PageView', {}, {eventID: ${JSON.stringify(pageViewEventId)}});
 `;
@@ -371,15 +417,22 @@ export async function queueMetaEvent(env: RuntimeEnv, request: Request, link: Sm
   // never to PageView — this is what unlocks value-based optimization.
   const conversionValue = options.kind === "view" ? undefined : getMetaConversionValue(env);
   const geo = await hashedGeoFromRequest(request);
+  const rawReferer = request.headers.get("referer") ?? undefined;
+  const externalReferrer = hasSameOriginReferrer(request)
+    ? (cookies.attribution?.referrer && !isSameOriginUrl(cookies.attribution.referrer, url.origin)
+      ? cookies.attribution.referrer
+      : undefined)
+    : rawReferer;
+  const eventSourceUrl = resolveEventSourceUrl(url, link, options.kind, cookies.attribution);
   const payload: QueuedMetaEvent = {
     eventName: options.eventName,
     eventId: options.eventId,
     eventTime: Math.floor(Date.now() / 1000),
     actionSource: "website",
-    eventSourceUrl: url.toString(),
+    eventSourceUrl,
     userAgent: request.headers.get("user-agent") ?? undefined,
     ip: clientIpFromRequest(request),
-    referrer: request.headers.get("referer") ?? undefined,
+    referrer: externalReferrer,
     fbp: cookies.fbp,
     fbc: cookies.fbc,
     externalId: cookies.externalId ? await sha256Hex(cookies.externalId) : undefined,
@@ -444,7 +497,7 @@ async function releaseMetaEventClaim(env: RuntimeEnv, event: Pick<QueuedMetaEven
 
 export async function deleteExpiredMetaEventClaims(env: RuntimeEnv): Promise<number> {
   if (!env.DB) return 0;
-  const result = await env.DB.prepare("DELETE FROM meta_event_claims WHERE created_at < datetime('now', '-7 days')").run();
+  const result = await env.DB.prepare("DELETE FROM meta_event_claims WHERE created_at < datetime('now', '-90 days')").run();
   return result.meta?.changes ?? 0;
 }
 
@@ -460,7 +513,7 @@ export async function processConversionQueueBatch(
         testEventCode: message.body.testEventCode
       });
 
-      if (result.status === "sent" || result.errorMessage === "Meta CAPI not configured") {
+      if (result.status === "sent" || result.retryable === false) {
         message.ack();
         continue;
       }
@@ -469,6 +522,35 @@ export async function processConversionQueueBatch(
     } catch {
       message.retry({ delaySeconds: conversionRetryDelaySeconds(message.attempts) });
     }
+  }
+}
+
+export async function processConversionDlqBatch(
+  batch: MessageBatch<ConversionQueueMessage>,
+  env: RuntimeEnv
+): Promise<void> {
+  for (const message of batch.messages) {
+    const body = message.body;
+    if (env.DB && body?.event) {
+      try {
+        await env.DB.prepare(
+          `INSERT INTO capi_dlq (id, event_id, link_id, kind, attempts, payload)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        )
+          .bind(
+            newId("dlq"),
+            body.event.eventId,
+            body.event.linkId,
+            String(body.kind ?? "unknown"),
+            message.attempts,
+            JSON.stringify(body)
+          )
+          .run();
+      } catch (error) {
+        console.error("Failed to archive DLQ event:", error);
+      }
+    }
+    message.ack();
   }
 }
 
@@ -547,7 +629,15 @@ export async function sendMetaBatch(
     getMetaApiVersion(env)
   ]);
   if (!accessToken || !pixelId || events.length === 0) {
-    return { status: "failed", errorMessage: "Meta CAPI not configured" };
+    const result: SendMetaBatchResult = {
+      status: "failed",
+      retryable: false,
+      errorMessage: "Meta CAPI not configured"
+    };
+    if (events.length > 0 && !options.skipRetryLog && env.DB) {
+      await logCapiResult(env, { event: events[0], kind: options.kind ?? "unknown", attempt: options.attempt }, result);
+    }
+    return result;
   }
 
   const url = `https://graph.facebook.com/${apiVersion}/${pixelId}/events`;
@@ -617,6 +707,7 @@ export async function sendMetaBatch(
   } catch (error) {
     const result: SendMetaBatchResult = {
       status: "failed",
+      retryable: true,
       errorMessage: error instanceof Error ? error.message : "Meta CAPI request failed"
     };
     if (!options.skipRetryLog) {
@@ -639,8 +730,10 @@ export async function sendMetaBatch(
   }
 
   if (!response.ok) {
+    const retryable = response.status === 429 || response.status >= 500;
     const result: SendMetaBatchResult = {
       status: "failed",
+      retryable,
       httpStatus: response.status,
       metaTraceId,
       eventsReceived,
@@ -656,6 +749,7 @@ export async function sendMetaBatch(
   if (eventsReceived !== events.length) {
     const result: SendMetaBatchResult = {
       status: "failed",
+      retryable: true,
       httpStatus: response.status,
       metaTraceId,
       eventsReceived,
@@ -708,8 +802,28 @@ export function trackingAttribution(request: Request, generated: TrackingCookie[
   const generatedMap = Object.fromEntries(generated.map((cookie) => [cookie.name, cookie.value]));
   const cookies = parseCookies(request.headers.get("cookie") ?? "");
   const stored = decodeAttribution(generatedMap[ATTRIBUTION_COOKIE_NAME] ?? cookies[ATTRIBUTION_COOKIE_NAME]);
-  if (hasCampaignAttribution(stored) && hasSameOriginReferrer(request)) return stored;
-  return { ...stored, ...attributionFromRequest(request) };
+  const incoming = attributionFromRequest(request);
+  const sameOrigin = hasSameOriginReferrer(request);
+
+  if (sameOrigin) {
+    if (hasCampaignAttribution(stored)) return stored;
+    if (hasAttribution(stored)) {
+      if (hasCampaignAttribution(incoming)) {
+        return {
+          ...incoming,
+          referrer: stored.referrer,
+          landingPath: stored.landingPath
+        };
+      }
+      return stored;
+    }
+    const { referrer: _ref, landingPath: _lp, ...campaignOnly } = incoming;
+    return hasCampaignAttribution(campaignOnly) ? campaignOnly : {};
+  }
+
+  if (hasCampaignAttribution(incoming)) return incoming;
+  if (hasExternalReferrer(request)) return incoming;
+  return hasAttribution(stored) ? stored : incoming;
 }
 
 export function trackingQuerySuffix(url: URL, extra: Record<string, string | undefined> = {}): string {
@@ -836,8 +950,20 @@ function attributionFromRequest(request: Request): TrackingAttribution {
       attribution[ATTRIBUTION_KEYS[key]] = value;
     }
   }
+  // Classify ad click-ID traffic sources without storing raw third-party click IDs yet.
+  if (!attribution.utmSource) {
+    if (url.searchParams.has("ttclid")) {
+      attribution.utmSource = "tiktok";
+      attribution.utmMedium ??= "paid";
+    } else if (url.searchParams.has("gclid") || url.searchParams.has("wbraid") || url.searchParams.has("gbraid")) {
+      attribution.utmSource = "google";
+      attribution.utmMedium ??= "paid";
+    }
+  }
   const referrer = request.headers.get("referer");
-  if (referrer) attribution.referrer = referrer;
+  if (referrer && !isSameOriginUrl(referrer, url.origin)) {
+    attribution.referrer = referrer;
+  }
   if (hasAttribution(attribution)) attribution.landingPath = url.pathname;
   return attribution;
 }
@@ -861,14 +987,45 @@ function hasCampaignAttribution(attribution: TrackingAttribution): boolean {
   );
 }
 
-function hasSameOriginReferrer(request: Request): boolean {
-  const referrer = request.headers.get("referer");
-  if (!referrer) return false;
+function isSameOriginUrl(rawUrl: string, origin: string): boolean {
   try {
-    return new URL(referrer).origin === new URL(request.url).origin;
+    return new URL(rawUrl).origin === origin;
   } catch {
     return false;
   }
+}
+
+function resolveEventSourceUrl(
+  requestUrl: URL,
+  link: SmartLink,
+  kind: EventKind,
+  attribution?: TrackingAttribution
+): string {
+  // Outbound redirects (/out/...), view beacons (/api/view), and subscribe calls (/api/subscribe)
+  // report the canonical fan landing page URL so browser Pixel and CAPI agree on event_source_url.
+  if (kind === "view" || kind === "click" || kind === "presave" || kind === "subscribe") {
+    const landing = new URL(`/${link.slug}`, requestUrl.origin);
+    for (const key of TRACKING_QUERY_PARAMS) {
+      const fromReq = key === "fbclid" ? queryParamValue(requestUrl, key) : requestUrl.searchParams.get(key);
+      const fromAttr = attribution?.[ATTRIBUTION_KEYS[key]];
+      const val = fromReq || fromAttr;
+      if (val) landing.searchParams.set(key, val);
+    }
+    return landing.toString();
+  }
+  return requestUrl.toString();
+}
+
+function hasSameOriginReferrer(request: Request): boolean {
+  const referrer = request.headers.get("referer");
+  if (!referrer) return false;
+  return isSameOriginUrl(referrer, new URL(request.url).origin);
+}
+
+function hasExternalReferrer(request: Request): boolean {
+  const referrer = request.headers.get("referer");
+  if (!referrer) return false;
+  return !isSameOriginUrl(referrer, new URL(request.url).origin);
 }
 
 function encodeAttribution(attribution: TrackingAttribution): string {

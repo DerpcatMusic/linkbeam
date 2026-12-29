@@ -14,6 +14,9 @@ export async function getSetting(env: RuntimeEnv, key: SettingKey): Promise<stri
   return row?.value;
 }
 
+const PIXEL_CACHE_TTL_MS = 60_000;
+const pixelCacheByDb = new WeakMap<object, { value: string | undefined; expiresAt: number }>();
+
 export async function setSetting(env: RuntimeEnv, key: SettingKey, value: string): Promise<void> {
   await env.DB.prepare(
     `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
@@ -21,10 +24,23 @@ export async function setSetting(env: RuntimeEnv, key: SettingKey, value: string
   )
     .bind(key, value)
     .run();
+  if (key === "meta_pixel_id" && env.DB) {
+    pixelCacheByDb.delete(env.DB);
+  }
 }
 
 export async function getMetaPixelId(env: RuntimeEnv): Promise<string | undefined> {
-  return (await getSetting(env, "meta_pixel_id")) || env.META_PIXEL_ID;
+  if (env.DB) {
+    const cached = pixelCacheByDb.get(env.DB);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value || env.META_PIXEL_ID;
+    }
+  }
+  const fromDb = await getSetting(env, "meta_pixel_id");
+  if (env.DB) {
+    pixelCacheByDb.set(env.DB, { value: fromDb, expiresAt: Date.now() + PIXEL_CACHE_TTL_MS });
+  }
+  return fromDb || env.META_PIXEL_ID;
 }
 
 export async function getMetaTestEventCode(env: RuntimeEnv): Promise<string | undefined> {

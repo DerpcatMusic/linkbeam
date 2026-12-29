@@ -1,14 +1,13 @@
 import type { ImportedTrack } from "@lib/types";
 import { searchAppleMusic } from "./apple";
-import { isYouTubeSearchUrl, searchYouTubeMusic, youtubeSearchFallbackUrl } from "./youtube";
+import { isYouTubeSearchUrl, searchYouTubeMusic } from "./youtube";
 
 function artistLabel(track: ImportedTrack): string | undefined {
   return track.artistName ?? track.artistNames?.join(", ");
 }
 
-// Odesli's free API no longer returns Apple Music, YouTube, SoundCloud, or Bandcamp for
-// most major-label tracks. Apple and YouTube are backfilled from public search endpoints.
-// SoundCloud/Bandcamp have no stable unauthenticated search API — add those manually.
+// Backfill verified direct track destinations from public Apple Music and YouTube Music
+// endpoints. Never save a generic search-results page as a destination URL.
 export async function backfillDestinations(track: ImportedTrack): Promise<ImportedTrack> {
   const artist = artistLabel(track);
   if (!track.title || !artist) return track;
@@ -24,18 +23,18 @@ export async function backfillDestinations(track: ImportedTrack): Promise<Import
     }
   }
 
-  if (!destinations.youtube || isYouTubeSearchUrl(destinations.youtube)) {
+  if (destinations.youtube && isYouTubeSearchUrl(destinations.youtube)) {
+    delete destinations.youtube;
+  }
+
+  if (!destinations.youtube) {
     try {
       const youtube = await searchYouTubeMusic(track.title, artist);
       if (youtube) {
         destinations.youtube = youtube;
-      } else if (!destinations.youtube) {
-        destinations.youtube = youtubeSearchFallbackUrl(track.title, artist);
       }
     } catch {
-      if (!destinations.youtube) {
-        destinations.youtube = youtubeSearchFallbackUrl(track.title, artist);
-      }
+      // Leave YouTube unset rather than falling back to a search page.
     }
   }
 

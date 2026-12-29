@@ -78,20 +78,18 @@ describe("backfillDestinations", () => {
     vi.unstubAllGlobals();
   });
 
-  it("falls back to a search URL when YouTube lookup fails", async () => {
+  it("leaves YouTube unset rather than saving a generic search URL when lookup fails", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 503 })));
 
     const filled = await backfillDestinations({
-      provider: "odesli",
+      provider: "spotify",
       sourceUrl: "https://open.spotify.com/track/1",
       title: "Mr. Brightside",
       artistName: "The Killers",
       destinations: { spotify: "https://open.spotify.com/track/1" }
     });
 
-    expect(filled.destinations.youtube).toBe(
-      "https://music.youtube.com/search?q=The%20Killers%20Mr.%20Brightside"
-    );
+    expect(filled.destinations.youtube).toBeUndefined();
     vi.unstubAllGlobals();
   });
 });

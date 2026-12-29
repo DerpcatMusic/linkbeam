@@ -24,10 +24,33 @@ function isLocalBypass(request: Request): boolean {
   return hostname === "localhost" || hostname === "127.0.0.1";
 }
 
+export async function verifyBearerToken(request: Request, expectedToken: string | undefined): Promise<boolean> {
+  const expected = expectedToken?.trim();
+  if (!expected) return false;
+  const auth = request.headers.get("authorization") ?? "";
+  if (!auth.toLowerCase().startsWith("bearer ")) return false;
+  const provided = auth.slice(7).trim();
+  if (!provided) return false;
+  const encoder = new TextEncoder();
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(provided)),
+    crypto.subtle.digest("SHA-256", encoder.encode(expected))
+  ]);
+  const bytesA = new Uint8Array(a);
+  const bytesB = new Uint8Array(b);
+  let diff = 0;
+  for (let i = 0; i < bytesA.length; i += 1) diff |= bytesA[i] ^ bytesB[i];
+  return diff === 0;
+}
+
 export async function requireAdmin(request: Request, env?: RuntimeEnv): Promise<Response | null> {
   if (isLocalBypass(request)) return null;
 
   const runtimeEnv = env ?? (workerEnv as RuntimeEnv);
+  if (await verifyBearerToken(request, runtimeEnv.LINKBEAM_API_TOKEN)) {
+    return null;
+  }
+
   const teamDomain = runtimeEnv.CF_ACCESS_TEAM_DOMAIN;
   const aud = runtimeEnv.CF_ACCESS_AUD;
 

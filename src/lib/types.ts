@@ -49,6 +49,7 @@ export interface Track {
   release_at: string | null;
   live_at: string | null;
   palette: string | null;
+  updated_at?: string | null;
 }
 
 export interface Destination {
@@ -77,6 +78,9 @@ export interface SmartLink {
   page_background_style: PageBackgroundStyle;
   button_style: ButtonStyle;
   page_style_options: PageStyleOptions;
+  release_key?: string | null;
+  upc?: string | null;
+  release_at?: string | null;
   created_at: string;
   updated_at: string;
   published_at: string | null;
