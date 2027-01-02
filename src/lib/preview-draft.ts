@@ -31,6 +31,8 @@ export const previewDraftSchema = z.object({
   pageBackgroundStyle: z.string().optional(),
   buttonStyle: z.string().optional(),
   pageStyleOptions: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
+  previewAudioUrl: z.string().nullable().optional(),
+  oauthPresaveEnabled: z.union([z.boolean(), z.string()]).optional(),
   destinations: z.partialRecord(platformSchema, z.string()).optional()
 });
 
@@ -53,6 +55,8 @@ export interface ResolvedPreviewDraft {
   pageBackgroundStyle: ReturnType<typeof normalizePageBackgroundStyle>;
   buttonStyle: ReturnType<typeof normalizeButtonStyle>;
   pageStyleOptions: PageStyleOptions;
+  previewAudioUrl: string | null;
+  oauthPresaveEnabled: boolean;
   destinations: PreviewDestination[];
 }
 
@@ -114,6 +118,8 @@ export function resolvePreviewDraft(draft: PreviewDraft): ResolvedPreviewDraft {
     pageBackgroundStyle: normalizePageBackgroundStyle(draft.pageBackgroundStyle),
     buttonStyle: normalizeButtonStyle(draft.buttonStyle),
     pageStyleOptions: normalizeDraftStyleOptions(draft.pageStyleOptions),
+    previewAudioUrl: draft.previewAudioUrl?.trim() || null,
+    oauthPresaveEnabled: draft.oauthPresaveEnabled === true || draft.oauthPresaveEnabled === "true" || draft.oauthPresaveEnabled === "1",
     destinations
   };
 }
@@ -141,6 +147,8 @@ export async function readPreviewDraft(request: Request): Promise<PreviewDraft> 
     pageBackgroundStyle: form.get("pageBackgroundStyle"),
     buttonStyle: form.get("buttonStyle"),
     pageStyleOptions: form.get("pageStyleOptions") || undefined,
+    previewAudioUrl: form.get("previewAudioUrl") ? String(form.get("previewAudioUrl")) : undefined,
+    oauthPresaveEnabled: form.get("oauthPresaveEnabled") ? String(form.get("oauthPresaveEnabled")) : undefined,
     destinations
   });
 }

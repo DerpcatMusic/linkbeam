@@ -3,19 +3,32 @@ import LinkLayout from "@layouts/LinkLayout.astro";
 import SmartlinkFanPage from "@components/SmartlinkFanPage.astro";
 import { getPublishedLink, getLinkBySlug } from "@lib/db";
 import { defer, getRuntimeEnv, publicBaseUrl, requireAdmin } from "@lib/runtime";
-import { buildPixelScript, createEventId, getMetaCookiesToSet, metaPixelMethod, preferredPlatformFromRequest, resolveTrackingCookies, sha256Hex, trackingQuerySuffix } from "@lib/tracking";
+import {
+  buildPixelScript,
+  createEventId,
+  getMetaCookiesToSet,
+  metaPixelMethod,
+  preferredPlatformFromRequest,
+  resolveTrackingCookies,
+  sha256Hex,
+  trackingQuerySuffix,
+  VISITOR_COOKIE_MAX_AGE
+} from "@lib/tracking";
 import { recordMetricEvent } from "@lib/metrics";
 import { isBot } from "@lib/bots";
+import { resolveConsent } from "@lib/consent";
+import { applyGeoRouting, resolveDeepLink } from "@lib/deep-links";
 import { getMetaConversionValue, getMetaCurrency, getMetaPixelId } from "@lib/settings";
 import { artworkPublicPath } from "@lib/artwork";
 import { effectiveLinkMode, preReleaseDestinationLabel, resolveOutboundMetaEvents } from "@lib/effective-mode";
-import { spotifyAppUri, spotifyDestinationUrl } from "@lib/spotify-links";
+import { spotifyDestinationUrl } from "@lib/spotify-links";
 
 const env = getRuntimeEnv(Astro);
 const slug = Astro.params.slug ?? "";
 const preview = Astro.url.searchParams.get("preview") === "1";
 const embedded = Astro.url.searchParams.get("embed") === "1";
 const isDemo = embedded || Astro.url.searchParams.get("demo") === "1";
+const presaved = Astro.url.searchParams.get("presaved") === "1";
 
 let link = null;
 let isDraftPreview = false;
@@ -41,6 +54,7 @@ const effectiveMode = effectiveLinkMode(link);
 const pageViewEventId = createEventId("view", link, "pageview");
 let hashedExternalId: string | undefined;
 const pixelId = await getMetaPixelId(env);
+const consent = resolveConsent(Astro.request);
 const trackTracking = !isDraftPreview && !isDemo && !isBot(Astro.request);
 const clientHintHeaders = [
   "Sec-CH-UA",
@@ -55,11 +69,13 @@ Astro.response.headers.set("Accept-CH", clientHintHeaders);
 Astro.response.headers.set("Permissions-Policy", "ch-ua=*, ch-ua-mobile=*, ch-ua-platform=*, ch-ua-platform-version=*, ch-ua-model=*, ch-ua-full-version-list=*");
 
 if (trackTracking) {
-  const cookiesToSet = getMetaCookiesToSet(Astro.request, { refreshVisitorId: true });
+  const cookiesToSet = consent.allowPersistentCookies
+    ? getMetaCookiesToSet(Astro.request, { refreshVisitorId: true, consent })
+    : [];
   for (const cookie of cookiesToSet) {
     Astro.cookies.set(cookie.name, cookie.value, {
       path: "/",
-      maxAge: cookie.maxAge ?? 7776000,
+      maxAge: cookie.maxAge ?? (cookie.name === "_dg_vid" ? VISITOR_COOKIE_MAX_AGE : 7776000),
       sameSite: "lax",
       secure: Astro.url.protocol === "https:",
       httpOnly: cookie.httpOnly ?? false
@@ -75,7 +91,8 @@ if (trackTracking) {
     kind: "view",
     request: Astro.request,
     cookies: trackingCookies,
-    qualified: false
+    qualified: false,
+    consent
   }));
 }
 
@@ -86,7 +103,7 @@ const pageBackgroundStyle = link.page_background_style;
 const buttonStyle = link.button_style;
 const pageStyleOptions = link.page_style_options;
 const isPresave = effectiveMode === "presave";
-const pixelScript = trackTracking
+const pixelScript = trackTracking && consent.allowAdDispatch
   ? buildPixelScript({ pixelId, pageViewEventId, externalId: hashedExternalId })
   : null;
 const pageTitle = `${link.track.title} — ${link.track.artist_name}`;
@@ -95,15 +112,27 @@ const description = isPresave
   : `Listen to ${link.track.title} by ${link.track.artist_name}.`;
 const pageUrl = `${baseUrl}/${link.slug}${isDraftPreview ? "?preview=1" : ""}`;
 
+const cfCountry =
+  (Astro.request as Request & { cf?: { country?: string } }).cf?.country ??
+  Astro.request.headers.get("cf-ipcountry") ??
+  "";
+const geoRouted = applyGeoRouting(link, cfCountry);
+const userAgent = Astro.request.headers.get("user-agent") ?? "";
+
 const preferredPlatform = isDemo ? undefined : preferredPlatformFromRequest(Astro.request);
 const hasPreferredDestination = preferredPlatform
-  ? link.destinations.some((dest) => dest.platform === preferredPlatform)
+  ? geoRouted.destinations.some((dest) => dest.platform === preferredPlatform)
   : false;
+const geoPreferredPlatform = geoRouted.preferredPlatform;
 
-const sortedDestinations = [...link.destinations].sort((a, b) => {
+const sortedDestinations = [...geoRouted.destinations].sort((a, b) => {
   if (hasPreferredDestination) {
     if (a.platform === preferredPlatform) return -1;
     if (b.platform === preferredPlatform) return 1;
+  }
+  if (geoPreferredPlatform) {
+    if (a.platform === geoPreferredPlatform) return -1;
+    if (b.platform === geoPreferredPlatform) return 1;
   }
   if (a.platform === "spotify") return -1;
   if (b.platform === "spotify") return 1;
@@ -143,9 +172,15 @@ const destinationRows = sortedDestinations.map((destination) => {
     : trackingQuerySuffix(Astro.url, { eid: clickEventId });
   const cta = preReleaseDestinationLabel(destination.label, effectiveMode);
   const fallbackUrl = spotifyDestinationUrl(link, destination);
-  const appUri = !isPresave && destination.platform === "spotify" && link.spotify_open_behavior === "app_first"
-    ? spotifyAppUri(destination.url, link.spotify_context_url)
-    : null;
+  const deepLink = resolveDeepLink(destination.platform, destination.url, userAgent, {
+    spotifyContextUrl: link.spotify_context_url,
+    spotifyOpenBehavior: link.spotify_open_behavior
+  });
+  const appUri = isPresave
+    ? null
+    : destination.platform === "spotify"
+      ? (link.spotify_open_behavior === "app_first" ? deepLink.appUri : null)
+      : deepLink.appUri;
   const payload = {
     action: isPresave ? "pre_save" : "musicservice",
     servicename: destination.platform,
@@ -167,6 +202,7 @@ const destinationRows = sortedDestinations.map((destination) => {
   return {
     destination,
     cta,
+    clickEventId,
     metaEvents: JSON.stringify(metaEvents),
     eventPayload: JSON.stringify(payload),
     href: `/out/${link.slug}/${destination.platform}${outboundSuffix}`,
@@ -196,12 +232,15 @@ const fanDestinations = destinationRows.map((row) => ({
   href: row.href,
   trackAttrs: {
     "data-track-click": "",
+    "data-eid": row.clickEventId,
     "data-meta-events": row.metaEvents,
     "data-event-payload": row.eventPayload,
     "data-fallback-url": row.fallbackUrl,
     "data-app-uri": row.appUri ?? ""
   }
 }));
+
+const showEuConsentPill = trackTracking && consent.isEu && !consent.hasExplicitChoice;
 ---
 
 <LinkLayout
@@ -233,6 +272,11 @@ const fanDestinations = destinationRows.map((row) => ({
     destinations={fanDestinations}
     embedded={embedded}
     showDraftRibbon={isDraftPreview}
+    previewAudioUrl={link.preview_audio_url}
+    oauthPresaveEnabled={Boolean(link.oauth_presave_enabled)}
+    slug={link.slug}
+    presaved={presaved}
+    showEuConsentPill={showEuConsentPill}
     interactive
   />
 
@@ -240,6 +284,20 @@ const fanDestinations = destinationRows.map((row) => ({
 
   {trackTracking && (
     <script is:inline define:vars={{ linkSlug: link.slug, pageViewEventId }}>
+      function resolveClientTz() {
+        try {
+          const iana = Intl.DateTimeFormat().resolvedOptions().timeZone;
+          if (iana) return iana;
+        } catch {}
+        return String(new Date().getTimezoneOffset());
+      }
+
+      const clientTz = resolveClientTz();
+      let pageLoadedAt = Date.now();
+      let audioPlayed = false;
+      let audioMaxMs = 0;
+      let clickedOut = false;
+
       function collectClickDeviceParams() {
         const screenWidth = Math.round(window.screen?.width || 0);
         const screenHeight = Math.round(window.screen?.height || 0);
@@ -249,9 +307,28 @@ const fanDestinations = destinationRows.map((row) => ({
           sr: screenWidth && screenHeight ? `${screenWidth}x${screenHeight}` : "",
           vp: viewportWidth && viewportHeight ? `${viewportWidth}x${viewportHeight}` : "",
           dpr: window.devicePixelRatio ? String(window.devicePixelRatio) : "",
-          tz: String(new Date().getTimezoneOffset()),
+          tz: clientTz,
           lang: navigator.language || ""
         };
+      }
+
+      function sendEngage(payload) {
+        const body = JSON.stringify({ slug: linkSlug, clientTz, ...payload });
+        try {
+          if (navigator.sendBeacon) {
+            navigator.sendBeacon("/api/engage", new Blob([body], { type: "application/json" }));
+            return;
+          }
+        } catch {}
+        try {
+          fetch("/api/engage", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body,
+            credentials: "include",
+            keepalive: true
+          });
+        } catch {}
       }
 
       let viewSent = false;
@@ -283,8 +360,90 @@ const fanDestinations = destinationRows.map((row) => ({
         document.addEventListener("visibilitychange", sendVerifiedView, { once: true });
       }
 
+      // 30s audio preview player + engagement milestones
+      (function initPreviewPlayer() {
+        const root = document.querySelector("[data-preview-player]");
+        const audio = root?.querySelector("[data-preview-audio]");
+        const toggle = root?.querySelector("[data-preview-toggle]");
+        const track = root?.querySelector("[data-preview-track]");
+        const fill = root?.querySelector("[data-preview-fill]");
+        const timeEl = root?.querySelector("[data-preview-time]");
+        if (!root || !audio || !toggle) return;
+
+        const sentMilestones = new Set();
+
+        function fmt(sec) {
+          const s = Math.max(0, Math.floor(sec || 0));
+          return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+        }
+
+        function syncState() {
+          const playing = !audio.paused && !audio.ended;
+          toggle.setAttribute("aria-pressed", playing ? "true" : "false");
+          toggle.setAttribute("aria-label", playing ? "Pause preview" : "Play 30-second preview");
+        }
+
+        function fireMilestone(kind) {
+          if (sentMilestones.has(kind)) return;
+          sentMilestones.add(kind);
+          sendEngage({
+            eid: pageViewEventId,
+            kind,
+            dwellMs: Math.max(0, Date.now() - pageLoadedAt),
+            audioMs: Math.round(audioMaxMs)
+          });
+        }
+
+        toggle.addEventListener("click", () => {
+          if (audio.paused) audio.play().catch(() => {});
+          else audio.pause();
+        });
+
+        audio.addEventListener("play", () => {
+          audioPlayed = true;
+          syncState();
+          fireMilestone("audio_play");
+        });
+        audio.addEventListener("pause", syncState);
+        audio.addEventListener("ended", () => {
+          syncState();
+          audioMaxMs = Math.max(audioMaxMs, (audio.duration || 30) * 1000);
+          fireMilestone("audio_complete");
+        });
+        audio.addEventListener("timeupdate", () => {
+          const cur = audio.currentTime || 0;
+          const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 30;
+          audioMaxMs = Math.max(audioMaxMs, cur * 1000);
+          const pct = Math.min(100, Math.round((cur / dur) * 100));
+          if (fill) fill.style.width = `${pct}%`;
+          if (track) track.setAttribute("aria-valuenow", String(pct));
+          if (timeEl) timeEl.textContent = `${fmt(cur)} / ${fmt(dur)}`;
+          if (cur >= 3) fireMilestone("audio_3s");
+          if (cur >= 10) fireMilestone("audio_10s");
+        });
+
+        track?.addEventListener("click", (ev) => {
+          const rect = track.getBoundingClientRect();
+          const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 30;
+          if (rect.width > 0) {
+            audio.currentTime = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width)) * dur;
+          }
+        });
+      })();
+
+      // EU consent pill handler
+      document.querySelectorAll("[data-consent-choice]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const choice = btn.getAttribute("data-consent-choice");
+          if (choice !== "granted" && choice !== "denied") return;
+          const secure = window.location.protocol === "https:" ? "; Secure" : "";
+          document.cookie = `_dg_consent=${choice}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
+          document.querySelector("[data-consent-pill]")?.remove();
+          if (choice === "granted") window.location.reload();
+        });
+      });
+
       const tappedPlatforms = new Set();
-      let pageLoadedAt = Date.now();
       const EID_STALE_MS = 30 * 60 * 1000;
 
       function freshEventToken() {
@@ -306,6 +465,7 @@ const fanDestinations = destinationRows.map((row) => ({
             const nextEid = `${prefix}${freshEventToken()}`;
             url.searchParams.set("eid", nextEid);
             anchor.href = url.toString();
+            anchor.dataset.eid = nextEid;
             const metaEvents = JSON.parse(anchor.dataset.metaEvents || "[]");
             for (const metaEvent of metaEvents) {
               if (metaEvent.eventId === prevEid) metaEvent.eventId = nextEid;
@@ -320,6 +480,19 @@ const fanDestinations = destinationRows.map((row) => ({
         if (event.persisted) refreshPageEventIds();
       });
 
+      window.addEventListener("pagehide", () => {
+        if (clickedOut) return;
+        const dwellMs = Math.max(0, Date.now() - pageLoadedAt);
+        if (audioPlayed || dwellMs >= 2000) {
+          sendEngage({
+            eid: pageViewEventId,
+            kind: "dwell",
+            dwellMs,
+            audioMs: Math.round(audioMaxMs)
+          });
+        }
+      }, { once: true });
+
       document.addEventListener("click", (event) => {
         const anchor = event.target?.closest?.("a[data-track-click]");
         if (!anchor) return;
@@ -331,6 +504,8 @@ const fanDestinations = destinationRows.map((row) => ({
         const platformKey = anchor.dataset.fallbackUrl || anchor.pathname || anchor.href;
         const alreadyTapped = tappedPlatforms.has(platformKey);
         const appUri = anchor.dataset.appUri;
+        const clickEid = anchor.dataset.eid || pageViewEventId;
+        const platform = anchor.dataset.platform || "";
 
         // Second tap on the same platform in one page view: skip duplicate Pixel & server
         // writes and go straight to the reliable HTTPS fallback so stalled app launches recover.
@@ -342,13 +517,18 @@ const fanDestinations = destinationRows.map((row) => ({
           return;
         }
         tappedPlatforms.add(platformKey);
+        clickedOut = true;
+
+        const dwellMs = Math.max(0, Date.now() - pageLoadedAt);
+        const engagementParams = {
+          dwell: String(dwellMs),
+          ap: audioPlayed ? "1" : "",
+          am: audioMaxMs > 0 ? String(Math.round(audioMaxMs)) : ""
+        };
 
         function withDeviceParams(rawHref, extra = {}) {
           const url = new URL(rawHref, window.location.origin);
-          for (const [key, value] of Object.entries(collectClickDeviceParams())) {
-            if (value) url.searchParams.set(key, value);
-          }
-          for (const [key, value] of Object.entries(extra)) {
+          for (const [key, value] of Object.entries({ ...collectClickDeviceParams(), ...engagementParams, ...extra })) {
             if (value) url.searchParams.set(key, value);
           }
           return url.toString();
@@ -398,7 +578,23 @@ const fanDestinations = destinationRows.map((row) => ({
         }
 
         let leftPage = false;
-        const markLeft = () => { leftPage = true; };
+        let handoffReported = false;
+        const reportHandoff = (status) => {
+          if (handoffReported) return;
+          handoffReported = true;
+          sendEngage({
+            eid: clickEid,
+            kind: "handoff",
+            handoffStatus: status,
+            dwellMs,
+            audioMs: Math.round(audioMaxMs),
+            platform
+          });
+        };
+        const markLeft = () => {
+          leftPage = true;
+          reportHandoff("app_opened");
+        };
         window.addEventListener("pagehide", markLeft, { once: true });
         document.addEventListener("visibilitychange", () => {
           if (document.visibilityState === "hidden") markLeft();
@@ -407,6 +603,7 @@ const fanDestinations = destinationRows.map((row) => ({
         window.location.href = appUri;
         window.setTimeout(() => {
           if (!leftPage && document.visibilityState !== "hidden") {
+            reportHandoff("web_fallback");
             window.location.href = anchor.dataset.fallbackUrl || anchor.href;
           }
         }, 1100);

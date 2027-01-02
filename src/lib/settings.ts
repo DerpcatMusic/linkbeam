@@ -5,6 +5,8 @@ export type SettingKey =
   | "meta_api_version"
   | "meta_test_event_code"
   | "meta_ad_account_id"
+  | "tiktok_pixel_id"
+  | "ga4_measurement_id"
   | "onboarding_completed"
   | "onboarding_step"
   | "onboarding_skipped_steps";
@@ -14,8 +16,65 @@ export async function getSetting(env: RuntimeEnv, key: SettingKey): Promise<stri
   return row?.value;
 }
 
-const PIXEL_CACHE_TTL_MS = 60_000;
-const pixelCacheByDb = new WeakMap<object, { value: string | undefined; expiresAt: number }>();
+const SETTING_MEMORY_TTL_MS = 60_000;
+const SETTING_KV_TTL_SECONDS = 300;
+const KV_CACHED_KEYS = new Set<SettingKey>(["meta_pixel_id", "tiktok_pixel_id", "ga4_measurement_id"]);
+const settingCacheByDb = new WeakMap<object, Map<SettingKey, { value: string | undefined; expiresAt: number }>>();
+
+function settingKvKey(key: SettingKey): string {
+  return `setting:${key}`;
+}
+
+async function getCachedSetting(env: RuntimeEnv, key: SettingKey): Promise<string | undefined> {
+  if (env.DB) {
+    const dbMap = settingCacheByDb.get(env.DB);
+    const cached = dbMap?.get(key);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
+  }
+
+  if (env.LINK_CACHE && typeof env.LINK_CACHE.get === "function") {
+    try {
+      const kvRaw = await env.LINK_CACHE.get(settingKvKey(key));
+      if (kvRaw !== null) {
+        const parsed = JSON.parse(kvRaw) as { value?: string | null };
+        const value = parsed.value ?? undefined;
+        if (env.DB) {
+          let dbMap = settingCacheByDb.get(env.DB);
+          if (!dbMap) {
+            dbMap = new Map();
+            settingCacheByDb.set(env.DB, dbMap);
+          }
+          dbMap.set(key, { value, expiresAt: Date.now() + SETTING_MEMORY_TTL_MS });
+        }
+        return value;
+      }
+    } catch {
+      // fall through to D1
+    }
+  }
+
+  const fromDb = await getSetting(env, key);
+  if (env.DB) {
+    let dbMap = settingCacheByDb.get(env.DB);
+    if (!dbMap) {
+      dbMap = new Map();
+      settingCacheByDb.set(env.DB, dbMap);
+    }
+    dbMap.set(key, { value: fromDb, expiresAt: Date.now() + SETTING_MEMORY_TTL_MS });
+  }
+  if (fromDb !== undefined && env.LINK_CACHE && typeof env.LINK_CACHE.put === "function") {
+    try {
+      await env.LINK_CACHE.put(settingKvKey(key), JSON.stringify({ value: fromDb }), {
+        expirationTtl: SETTING_KV_TTL_SECONDS
+      });
+    } catch {
+      // non-fatal KV cache write failure
+    }
+  }
+  return fromDb;
+}
 
 export async function setSetting(env: RuntimeEnv, key: SettingKey, value: string): Promise<void> {
   await env.DB.prepare(
@@ -24,23 +83,33 @@ export async function setSetting(env: RuntimeEnv, key: SettingKey, value: string
   )
     .bind(key, value)
     .run();
-  if (key === "meta_pixel_id" && env.DB) {
-    pixelCacheByDb.delete(env.DB);
+  if (KV_CACHED_KEYS.has(key)) {
+    if (env.DB) {
+      settingCacheByDb.get(env.DB)?.delete(key);
+    }
+    if (env.LINK_CACHE && typeof env.LINK_CACHE.delete === "function") {
+      try {
+        await env.LINK_CACHE.delete(settingKvKey(key));
+      } catch {
+        // ignore KV invalidation error
+      }
+    }
   }
 }
 
 export async function getMetaPixelId(env: RuntimeEnv): Promise<string | undefined> {
-  if (env.DB) {
-    const cached = pixelCacheByDb.get(env.DB);
-    if (cached && cached.expiresAt > Date.now()) {
-      return cached.value || env.META_PIXEL_ID;
-    }
-  }
-  const fromDb = await getSetting(env, "meta_pixel_id");
-  if (env.DB) {
-    pixelCacheByDb.set(env.DB, { value: fromDb, expiresAt: Date.now() + PIXEL_CACHE_TTL_MS });
-  }
-  return fromDb || env.META_PIXEL_ID;
+  const fromDb = await getCachedSetting(env, "meta_pixel_id");
+  return fromDb?.trim() || env.META_PIXEL_ID?.trim() || undefined;
+}
+
+export async function getTikTokPixelId(env: RuntimeEnv): Promise<string | undefined> {
+  const fromDb = await getCachedSetting(env, "tiktok_pixel_id");
+  return fromDb?.trim() || env.TIKTOK_PIXEL_ID?.trim() || undefined;
+}
+
+export async function getGa4MeasurementId(env: RuntimeEnv): Promise<string | undefined> {
+  const fromDb = await getCachedSetting(env, "ga4_measurement_id");
+  return fromDb?.trim() || env.GA4_MEASUREMENT_ID?.trim() || undefined;
 }
 
 export async function getMetaTestEventCode(env: RuntimeEnv): Promise<string | undefined> {

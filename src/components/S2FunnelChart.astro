@@ -1,0 +1,271 @@
+---
+interface Props {
+  id?: string;
+}
+const { id = "s2FunnelSection" } = Astro.props;
+---
+
+<section class="s2-card s2-funnel-card" id={id} aria-label="6-step conversion funnel and listener intent">
+  <div class="s2-card-head">
+    <div>
+      <h2>6-Step Conversion Funnel & Intent Telemetry</h2>
+      <p class="s2-card-sub" id="s2FunnelSubtitle">Landing hits through verified audio engagement, app handoffs, and pre-saves.</p>
+    </div>
+    <div class="s2-funnel-badges">
+      <span class="badge informative" id="s2FunnelRangePill">Live telemetry</span>
+    </div>
+  </div>
+
+  <div class="s2-funnel-layout">
+    <div class="s2-funnel-steps" id="s2FunnelSteps" aria-live="polite">
+      <div class="s2-funnel-step" data-step="landing">
+        <div class="s2-step-meta">
+          <span class="s2-step-index">1</span>
+          <span class="s2-step-name">Landing Hits</span>
+          <span class="s2-step-drop tabular-nums" data-funnel-drop="landing">100%</span>
+          <strong class="s2-step-val tabular-nums" data-funnel-val="landing">—</strong>
+        </div>
+        <div class="s2-bar-track s2-funnel-track">
+          <div class="s2-bar-fill" data-funnel-bar="landing" style="width:100%;background:var(--s2-viz-indigo)"></div>
+        </div>
+      </div>
+
+      <div class="s2-funnel-step" data-step="views">
+        <div class="s2-step-meta">
+          <span class="s2-step-index">2</span>
+          <span class="s2-step-name">Verified Views</span>
+          <span class="s2-step-drop tabular-nums" data-funnel-drop="views">—</span>
+          <strong class="s2-step-val tabular-nums" data-funnel-val="views">—</strong>
+        </div>
+        <div class="s2-bar-track s2-funnel-track">
+          <div class="s2-bar-fill" data-funnel-bar="views" style="width:0%;background:var(--s2-accent)"></div>
+        </div>
+      </div>
+
+      <div class="s2-funnel-step" data-step="audio">
+        <div class="s2-step-meta">
+          <span class="s2-step-index">3</span>
+          <span class="s2-step-name">Audio Previews</span>
+          <span class="s2-step-drop tabular-nums" data-funnel-drop="audio">—</span>
+          <strong class="s2-step-val tabular-nums" data-funnel-val="audio">—</strong>
+        </div>
+        <div class="s2-bar-track s2-funnel-track">
+          <div class="s2-bar-fill" data-funnel-bar="audio" style="width:0%;background:var(--s2-viz-fuchsia)"></div>
+        </div>
+      </div>
+
+      <div class="s2-funnel-step" data-step="taps">
+        <div class="s2-step-meta">
+          <span class="s2-step-index">4</span>
+          <span class="s2-step-name">Qualified Taps</span>
+          <span class="s2-step-drop tabular-nums" data-funnel-drop="taps">—</span>
+          <strong class="s2-step-val tabular-nums" data-funnel-val="taps">—</strong>
+        </div>
+        <div class="s2-bar-track s2-funnel-track">
+          <div class="s2-bar-fill" data-funnel-bar="taps" style="width:0%;background:var(--s2-viz-celery)"></div>
+        </div>
+      </div>
+
+      <div class="s2-funnel-step" data-step="handoffs">
+        <div class="s2-step-meta">
+          <span class="s2-step-index">5</span>
+          <span class="s2-step-name">App Handoffs</span>
+          <span class="s2-step-drop tabular-nums" data-funnel-drop="handoffs">—</span>
+          <strong class="s2-step-val tabular-nums" data-funnel-val="handoffs">—</strong>
+        </div>
+        <div class="s2-bar-track s2-funnel-track">
+          <div class="s2-bar-fill" data-funnel-bar="handoffs" style="width:0%;background:var(--s2-viz-cyan)"></div>
+        </div>
+      </div>
+
+      <div class="s2-funnel-step" data-step="presaves">
+        <div class="s2-step-meta">
+          <span class="s2-step-index">6</span>
+          <span class="s2-step-name">Pre-Saves & Signups</span>
+          <span class="s2-step-drop tabular-nums" data-funnel-drop="presaves">—</span>
+          <strong class="s2-step-val tabular-nums" data-funnel-val="presaves">—</strong>
+        </div>
+        <div class="s2-bar-track s2-funnel-track">
+          <div class="s2-bar-fill" data-funnel-bar="presaves" style="width:0%;background:var(--s2-viz-orange)"></div>
+        </div>
+      </div>
+    </div>
+
+    <aside class="s2-intent-rail" aria-label="Engagement and superfan gauges">
+      <div class="s2-gauge-box">
+        <svg class="s2-gauge-svg" viewBox="0 0 120 74" aria-hidden="true">
+          <path d="M 14 64 A 46 46 0 0 1 106 64" fill="none" stroke="var(--s2-bg-layer-2)" stroke-width="10" stroke-linecap="round" />
+          <path id="s2IntentArc" d="M 14 64 A 46 46 0 0 1 106 64" fill="none" stroke="var(--s2-accent)" stroke-width="10" stroke-linecap="round" stroke-dasharray="145" stroke-dashoffset="145" />
+        </svg>
+        <div class="s2-gauge-readout">
+          <strong class="tabular-nums" id="s2IntentScoreVal">—</strong>
+          <span>Avg Intent Score / 100</span>
+        </div>
+      </div>
+
+      <div class="s2-telemetry-mini">
+        <div class="s2-mini-stat">
+          <span class="s2-mini-label">Avg Dwell Time</span>
+          <strong class="tabular-nums" id="s2AvgDwellVal">—</strong>
+        </div>
+        <div class="s2-mini-stat">
+          <span class="s2-mini-label">Avg Audio Listen</span>
+          <strong class="tabular-nums" id="s2AvgAudioVal">—</strong>
+        </div>
+        <div class="s2-mini-stat">
+          <span class="s2-mini-label">Repeat Superfan Rate</span>
+          <strong class="tabular-nums is-positive" id="s2SuperfanRateVal">—</strong>
+        </div>
+        <div class="s2-mini-stat">
+          <span class="s2-mini-label">Multi-Release Fans</span>
+          <strong class="tabular-nums" id="s2MultiReleaseVal">—</strong>
+        </div>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<style>
+  .s2-funnel-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(15rem, 0.95fr);
+    gap: 1.25rem;
+    align-items: start;
+  }
+
+  .s2-funnel-steps {
+    display: grid;
+    gap: 0.72rem;
+  }
+
+  .s2-funnel-step {
+    display: grid;
+    gap: 0.3rem;
+  }
+
+  .s2-step-meta {
+    display: grid;
+    grid-template-columns: auto 1fr auto auto;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.83rem;
+  }
+
+  .s2-step-index {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.35rem;
+    height: 1.35rem;
+    border-radius: 50%;
+    background: var(--s2-bg-layer-2);
+    border: 1px solid var(--s2-border-strong);
+    color: var(--s2-text-secondary);
+    font-size: 0.7rem;
+    font-weight: 700;
+  }
+
+  .s2-step-name {
+    font-weight: 600;
+    color: var(--s2-text-primary);
+  }
+
+  .s2-step-drop {
+    padding: 0.1rem 0.48rem;
+    border-radius: 9999px;
+    background: var(--s2-bg-layer-2);
+    color: var(--s2-text-secondary);
+    font-size: 0.72rem;
+    font-weight: 600;
+  }
+
+  .s2-step-val {
+    min-width: 3.8rem;
+    text-align: right;
+    font-size: 0.9rem;
+    font-weight: 700;
+  }
+
+  .s2-funnel-track {
+    height: 9px;
+  }
+
+  .s2-intent-rail {
+    display: grid;
+    gap: 0.85rem;
+    padding: 0.9rem;
+    border-radius: var(--s2-radius-control);
+    background: var(--s2-bg-layer-2);
+    border: 1px solid var(--s2-border);
+  }
+
+  .s2-gauge-box {
+    display: grid;
+    justify-items: center;
+    gap: 0.15rem;
+  }
+
+  .s2-gauge-svg {
+    width: 8.5rem;
+    height: auto;
+  }
+
+  .s2-gauge-svg path {
+    transition: stroke-dashoffset 320ms var(--s2-ease), stroke 220ms var(--s2-ease);
+  }
+
+  .s2-gauge-readout {
+    display: grid;
+    justify-items: center;
+    margin-top: -0.9rem;
+  }
+
+  .s2-gauge-readout strong {
+    font-size: 1.55rem;
+    font-weight: 750;
+    letter-spacing: -0.03em;
+    line-height: 1.05;
+  }
+
+  .s2-gauge-readout span {
+    font-size: 0.72rem;
+    color: var(--s2-text-secondary);
+    font-weight: 600;
+  }
+
+  .s2-telemetry-mini {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem;
+  }
+
+  .s2-mini-stat {
+    display: grid;
+    gap: 0.18rem;
+    padding: 0.55rem 0.65rem;
+    border-radius: 8px;
+    background: var(--s2-bg-layer-1);
+    border: 1px solid var(--s2-border);
+  }
+
+  .s2-mini-label {
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--s2-text-muted);
+  }
+
+  .s2-mini-stat strong {
+    font-size: 1rem;
+    font-weight: 700;
+  }
+
+  .s2-mini-stat strong.is-positive {
+    color: var(--s2-positive);
+  }
+
+  @media (max-width: 860px) {
+    .s2-funnel-layout {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

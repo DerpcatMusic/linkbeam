@@ -1,10 +1,13 @@
 import { newId } from "@lib/id";
 import { logCapiResult } from "@lib/capi-log";
 import { isBot } from "@lib/bots";
+import { resolveConsent, type ConsentState } from "@lib/consent";
 import { effectiveLinkMode } from "@lib/effective-mode";
+import { dispatchGa4Event, dispatchTikTokEvent } from "@lib/ad-networks";
 import { getMetaAccessToken, getMetaApiVersion, getMetaConversionValue, getMetaCurrency, getMetaPixelId } from "@lib/settings";
+import { classifyTrafficQuality, intentValueMultiplier } from "@lib/traffic-quality";
 import type { RuntimeEnv } from "@lib/runtime";
-import { platformLabels, type Platform, type SmartLink } from "@lib/types";
+import { platformLabels, type AdNetwork, type Platform, type SmartLink, type TrafficQuality } from "@lib/types";
 
 export type EventKind = "view" | "click" | "presave" | "subscribe";
 
@@ -18,6 +21,7 @@ export interface QueuedMetaEvent {
   ip?: string;
   fbp?: string;
   fbc?: string;
+  ttp?: string;
   externalId?: string;
   hashedEmail?: string;
   hashedCountry?: string;
@@ -38,6 +42,10 @@ export interface QueuedMetaEvent {
   cta?: string;
   value?: number;
   currency?: string;
+  metaLdu?: boolean;
+  trafficQuality?: TrafficQuality;
+  intentScore?: number;
+  valueMultiplier?: number;
 }
 
 export interface SendMetaBatchResult {
@@ -73,6 +81,7 @@ export interface DeviceHints {
 }
 
 const META_COOKIE_MAX_AGE = 7776000;
+export const VISITOR_COOKIE_MAX_AGE = 31536000; // 365 days for Safari ITP first-party durability
 const ATTRIBUTION_COOKIE_MAX_AGE = 2592000;
 const DSP_COOKIE_MAX_AGE = 15552000;
 const VISITOR_COOKIE_NAME = "_dg_vid";
@@ -124,7 +133,7 @@ const STANDARD_META_EVENTS = new Set([
 
 const EVENT_ID_PATTERN = /^[A-Za-z0-9_.:-]{8,160}$/;
 
-const TRACKING_QUERY_PARAMS = [
+export const TRACKING_QUERY_PARAMS = [
   "utm_source",
   "utm_medium",
   "utm_campaign",
@@ -134,7 +143,14 @@ const TRACKING_QUERY_PARAMS = [
   "adset_id",
   "campaign_id",
   "placement",
-  "fbclid"
+  "fbclid",
+  "ttclid",
+  "gclid",
+  "wbraid",
+  "gbraid",
+  "sccid",
+  "ScCid",
+  "rdt_cid"
 ] as const;
 
 type TrackingQueryParam = typeof TRACKING_QUERY_PARAMS[number];
@@ -149,7 +165,14 @@ const ATTRIBUTION_KEYS: Record<TrackingQueryParam, keyof TrackingAttribution> = 
   adset_id: "adsetId",
   campaign_id: "campaignId",
   placement: "placement",
-  fbclid: "fbclid"
+  fbclid: "fbclid",
+  ttclid: "ttclid",
+  gclid: "gclid",
+  wbraid: "wbraid",
+  gbraid: "gbraid",
+  sccid: "sccid",
+  ScCid: "sccid",
+  rdt_cid: "rdtCid"
 };
 
 export interface TrackingAttribution {
@@ -163,6 +186,13 @@ export interface TrackingAttribution {
   campaignId?: string;
   placement?: string;
   fbclid?: string;
+  ttclid?: string;
+  gclid?: string;
+  wbraid?: string;
+  gbraid?: string;
+  sccid?: string;
+  rdtCid?: string;
+  ttp?: string;
   referrer?: string;
   landingPath?: string;
 }
@@ -177,8 +207,30 @@ export interface TrackingCookie {
 export interface ResolvedTrackingCookies {
   fbp?: string;
   fbc?: string;
+  ttp?: string;
   externalId?: string;
   attribution?: TrackingAttribution;
+}
+
+export function detectClickNetwork(attribution?: TrackingAttribution): { network: AdNetwork; clickId?: string } {
+  if (!attribution) return { network: "organic" };
+  if (attribution.fbclid) return { network: "meta", clickId: attribution.fbclid };
+  if (attribution.ttclid) return { network: "tiktok", clickId: attribution.ttclid };
+  if (attribution.gclid) return { network: "google", clickId: attribution.gclid };
+  if (attribution.wbraid) return { network: "google", clickId: attribution.wbraid };
+  if (attribution.gbraid) return { network: "google", clickId: attribution.gbraid };
+  if (attribution.sccid) return { network: "snap", clickId: attribution.sccid };
+  if (attribution.rdtCid) return { network: "reddit", clickId: attribution.rdtCid };
+
+  const source = attribution.utmSource?.toLowerCase() ?? "";
+  if (source === "meta" || source === "facebook" || source === "instagram" || source === "ig" || source === "fb") {
+    return { network: "meta" };
+  }
+  if (source === "tiktok" || source === "tt") return { network: "tiktok" };
+  if (source === "google" || source === "youtube" || source === "yt") return { network: "google" };
+  if (source === "snap" || source === "snapchat") return { network: "snap" };
+  if (source === "reddit") return { network: "reddit" };
+  return { network: "organic" };
 }
 
 export function createEventId(kind: EventKind, link: SmartLink, platform?: string): string {
@@ -194,12 +246,14 @@ export function metaPixelMethod(eventName: string): "track" | "trackCustom" {
   return STANDARD_META_EVENTS.has(eventName) ? "track" : "trackCustom";
 }
 
-export function trackingCookies(request: Request): { fbp?: string; fbc?: string } {
+export function trackingCookies(request: Request): { fbp?: string; fbc?: string; ttp?: string } {
   const cookies = parseCookies(request.headers.get("cookie") ?? "");
-  return {
+  const result: { fbp?: string; fbc?: string; ttp?: string } = {
     fbp: cookies._fbp,
     fbc: cookies._fbc ?? fbcFromFbclid(queryParamValue(request.url, "fbclid"))
   };
+  if (cookies._ttp) result.ttp = cookies._ttp;
+  return result;
 }
 
 export function generateFbp(): string {
@@ -223,12 +277,14 @@ export function resolveTrackingCookies(
   const existing = trackingCookies(request);
   const generatedMap = Object.fromEntries(generated.map((cookie) => [cookie.name, cookie.value]));
   const requestCookies = parseCookies(request.headers.get("cookie") ?? "");
-  return {
+  const resolved: ResolvedTrackingCookies = {
     fbp: existing.fbp ?? generatedMap._fbp,
     fbc: generatedMap._fbc ?? existing.fbc,
     externalId: requestCookies[VISITOR_COOKIE_NAME] ?? generatedMap[VISITOR_COOKIE_NAME],
     attribution: trackingAttribution(request, generated)
   };
+  if (existing.ttp) resolved.ttp = existing.ttp;
+  return resolved;
 }
 
 export function buildMetaCookieHeaders(request: Request): string[] {
@@ -243,18 +299,34 @@ export function formatTrackingCookieHeaders(request: Request, cookies: TrackingC
 
 export interface MetaCookieOptions {
   refreshVisitorId?: boolean;
+  consent?: ConsentState;
 }
 
 export function getMetaCookiesToSet(request: Request, options: MetaCookieOptions = {}): TrackingCookie[] {
+  const consent = options.consent ?? resolveConsent(request);
+  if (!consent.allowPersistentCookies) {
+    return [];
+  }
+
   const cookies = parseCookies(request.headers.get("cookie") ?? "");
   const result: TrackingCookie[] = [];
   const url = new URL(request.url);
 
   if (!cookies._fbp) result.push({ name: "_fbp", value: generateFbp() });
   if (!cookies[VISITOR_COOKIE_NAME]) {
-    result.push({ name: VISITOR_COOKIE_NAME, value: generateVisitorId(), httpOnly: true });
+    result.push({
+      name: VISITOR_COOKIE_NAME,
+      value: generateVisitorId(),
+      maxAge: VISITOR_COOKIE_MAX_AGE,
+      httpOnly: true
+    });
   } else if (options.refreshVisitorId) {
-    result.push({ name: VISITOR_COOKIE_NAME, value: cookies[VISITOR_COOKIE_NAME], maxAge: META_COOKIE_MAX_AGE, httpOnly: true });
+    result.push({
+      name: VISITOR_COOKIE_NAME,
+      value: cookies[VISITOR_COOKIE_NAME],
+      maxAge: VISITOR_COOKIE_MAX_AGE,
+      httpOnly: true
+    });
   }
 
   const fbclid = queryParamValue(url, "fbclid");
@@ -407,15 +479,38 @@ export async function queueMetaEvent(env: RuntimeEnv, request: Request, link: Sm
   testEventCode?: string;
   cookies?: ResolvedTrackingCookies;
   email?: string;
+  consent?: ConsentState;
+  trafficQuality?: TrafficQuality;
+  clientTz?: string;
+  intentScore?: number;
+  valueMultiplier?: number;
 }): Promise<void> {
   if (isBot(request)) return;
+
+  const consent = options.consent ?? resolveConsent(request);
+  const trafficQuality = options.trafficQuality ?? classifyTrafficQuality(request, options.clientTz, consent);
+
+  // Never pollute ad network optimization with datacenter/click-farm traffic or when user opted out.
+  if (trafficQuality === "datacenter" || !consent.allowAdDispatch) {
+    return;
+  }
 
   const url = new URL(request.url);
   const cookies = options.cookies ?? resolveTrackingCookies(request);
   const linkType = effectiveLinkMode(link) === "presave" ? "pre_release" : "post_release";
   // Attach a value only to conversion events (the tap / pre-release action / email signup),
   // never to PageView — this is what unlocks value-based optimization.
-  const conversionValue = options.kind === "view" ? undefined : getMetaConversionValue(env);
+  const baseValue = options.kind === "view" ? undefined : getMetaConversionValue(env);
+  const resolvedMultiplier =
+    options.valueMultiplier ??
+    (options.intentScore !== undefined ? intentValueMultiplier(options.intentScore) : undefined);
+  const conversionValue =
+    baseValue === undefined
+      ? undefined
+      : resolvedMultiplier !== undefined
+        ? Math.round(baseValue * resolvedMultiplier * 100) / 100
+        : baseValue;
+
   const geo = await hashedGeoFromRequest(request);
   const rawReferer = request.headers.get("referer") ?? undefined;
   const externalReferrer = hasSameOriginReferrer(request)
@@ -435,6 +530,7 @@ export async function queueMetaEvent(env: RuntimeEnv, request: Request, link: Sm
     referrer: externalReferrer,
     fbp: cookies.fbp,
     fbc: cookies.fbc,
+    ttp: cookies.ttp ?? cookies.attribution?.ttp,
     externalId: cookies.externalId ? await sha256Hex(cookies.externalId) : undefined,
     hashedEmail: options.email ? await sha256Hex(options.email.trim().toLowerCase()) : undefined,
     hashedCountry: geo.hashedCountry,
@@ -453,7 +549,11 @@ export async function queueMetaEvent(env: RuntimeEnv, request: Request, link: Sm
     linkType,
     cta: ctaForPlatform(options.platform, linkType),
     value: conversionValue,
-    currency: conversionValue === undefined ? undefined : getMetaCurrency(env)
+    currency: conversionValue === undefined ? undefined : getMetaCurrency(env),
+    ...(consent.metaLdu ? { metaLdu: true } : {}),
+    ...(trafficQuality !== "clean" ? { trafficQuality } : {}),
+    ...(options.intentScore !== undefined ? { intentScore: options.intentScore } : {}),
+    ...(resolvedMultiplier !== undefined ? { valueMultiplier: resolvedMultiplier } : {})
   };
 
   if (!await claimMetaEvent(env, payload)) return;
@@ -476,7 +576,11 @@ export async function queueMetaEvent(env: RuntimeEnv, request: Request, link: Sm
     return;
   }
 
-  await sendMetaBatch(env, [payload], { kind: options.kind, testEventCode: options.testEventCode });
+  await Promise.allSettled([
+    sendMetaBatch(env, [payload], { kind: options.kind, testEventCode: options.testEventCode }),
+    dispatchTikTokEvent(env, payload, options.kind),
+    dispatchGa4Event(env, payload, options.kind)
+  ]);
 }
 
 export async function claimMetaEvent(env: RuntimeEnv, event: Pick<QueuedMetaEvent, "eventName" | "eventId">): Promise<boolean> {
@@ -507,11 +611,22 @@ export async function processConversionQueueBatch(
 ): Promise<void> {
   for (const message of batch.messages) {
     try {
-      const result = await sendMetaBatch(env, [message.body.event], {
-        kind: `${message.body.kind}:queue`,
-        attempt: message.attempts,
-        testEventCode: message.body.testEventCode
-      });
+      const event = message.body.event;
+      const queueKind = `${message.body.kind}:queue`;
+      if (event.trafficQuality === "datacenter") {
+        message.ack();
+        continue;
+      }
+
+      const [result] = await Promise.all([
+        sendMetaBatch(env, [event], {
+          kind: queueKind,
+          attempt: message.attempts,
+          testEventCode: message.body.testEventCode
+        }),
+        dispatchTikTokEvent(env, event, queueKind).catch(() => undefined),
+        dispatchGa4Event(env, event, queueKind).catch(() => undefined)
+      ]);
 
       if (result.status === "sent" || result.retryable === false) {
         message.ack();
@@ -618,24 +733,90 @@ function conversionRetryDelaySeconds(attempts: number): number {
   return Math.min(Math.max(attempts, 1) * 30, 300);
 }
 
+export function buildMetaPayload(event: QueuedMetaEvent): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    event_name: event.eventName,
+    event_time: event.eventTime,
+    event_id: event.eventId,
+    action_source: event.actionSource,
+    event_source_url: event.eventSourceUrl,
+    referrer_url: event.referrer,
+    user_data: buildMetaUserData(event),
+    custom_data: {
+      action: event.action ?? defaultAction(event),
+      value: event.value,
+      currency: event.currency,
+      intent_score: event.intentScore,
+      servicename: event.platform,
+      content_name: event.trackTitle,
+      content_category: "music",
+      content_ids: event.isrc ? [event.isrc] : [event.slug],
+      content_type: "music",
+      artist: event.artistName,
+      artists: event.artistName.split(",").map((artist) => artist.trim()).filter(Boolean),
+      song_name: event.trackTitle,
+      slug: event.slug,
+      platform: event.platform,
+      link_type: event.linkType ?? "post_release",
+      cta: event.cta,
+      utm_source: event.attribution?.utmSource,
+      utm_medium: event.attribution?.utmMedium,
+      utm_campaign: event.attribution?.utmCampaign,
+      utm_content: event.attribution?.utmContent,
+      utm_term: event.attribution?.utmTerm,
+      ad_id: event.attribution?.adId,
+      adset_id: event.attribution?.adsetId,
+      campaign_id: event.attribution?.campaignId,
+      placement: event.attribution?.placement,
+      landing_path: event.attribution?.landingPath,
+      source_referrer: event.attribution?.referrer,
+      browser_brands: event.device?.brands,
+      browser_mobile: event.device?.mobile,
+      browser_platform: event.device?.platform,
+      browser_platform_version: event.device?.platformVersion,
+      browser_full_version_list: event.device?.fullVersionList,
+      device_model: event.device?.model,
+      screen_resolution: event.device?.screenResolution,
+      viewport_size: event.device?.viewportSize,
+      device_pixel_ratio: event.device?.devicePixelRatio,
+      timezone_offset: event.device?.timezoneOffset,
+      browser_language: event.device?.browserLanguage,
+      accept_language: event.device?.acceptLanguage
+    }
+  };
+
+  if (event.metaLdu) {
+    payload.data_processing_options = ["LDU"];
+    payload.data_processing_options_country = 0;
+    payload.data_processing_options_state = 0;
+  }
+
+  return payload;
+}
+
 export async function sendMetaBatch(
   env: RuntimeEnv,
   events: QueuedMetaEvent[],
   options: { kind?: string; attempt?: number; testEventCode?: string; skipRetryLog?: boolean } = {}
 ): Promise<SendMetaBatchResult> {
+  const eligibleEvents = events.filter((event) => event.trafficQuality !== "datacenter");
+  if (eligibleEvents.length === 0) {
+    return { status: "sent", eventsReceived: 0 };
+  }
+
   const [pixelId, accessToken, apiVersion] = await Promise.all([
     getMetaPixelId(env),
     getMetaAccessToken(env),
     getMetaApiVersion(env)
   ]);
-  if (!accessToken || !pixelId || events.length === 0) {
+  if (!accessToken || !pixelId) {
     const result: SendMetaBatchResult = {
       status: "failed",
       retryable: false,
       errorMessage: "Meta CAPI not configured"
     };
-    if (events.length > 0 && !options.skipRetryLog && env.DB) {
-      await logCapiResult(env, { event: events[0], kind: options.kind ?? "unknown", attempt: options.attempt }, result);
+    if (!options.skipRetryLog && env.DB) {
+      await logCapiResult(env, { event: eligibleEvents[0], kind: options.kind ?? "unknown", attempt: options.attempt }, result);
     }
     return result;
   }
@@ -643,55 +824,7 @@ export async function sendMetaBatch(
   const url = `https://graph.facebook.com/${apiVersion}/${pixelId}/events`;
   const testEventCode = options.testEventCode;
   const body: Record<string, unknown> = {
-    data: events.map((event) => ({
-      event_name: event.eventName,
-      event_time: event.eventTime,
-      event_id: event.eventId,
-      action_source: event.actionSource,
-      event_source_url: event.eventSourceUrl,
-      referrer_url: event.referrer,
-      user_data: buildMetaUserData(event),
-      custom_data: {
-        action: event.action ?? defaultAction(event),
-        value: event.value,
-        currency: event.currency,
-        servicename: event.platform,
-        content_name: event.trackTitle,
-        content_category: "music",
-        content_ids: event.isrc ? [event.isrc] : [event.slug],
-        content_type: "music",
-        artist: event.artistName,
-        artists: event.artistName.split(",").map((artist) => artist.trim()).filter(Boolean),
-        song_name: event.trackTitle,
-        slug: event.slug,
-        platform: event.platform,
-        link_type: event.linkType ?? "post_release",
-        cta: event.cta,
-        utm_source: event.attribution?.utmSource,
-        utm_medium: event.attribution?.utmMedium,
-        utm_campaign: event.attribution?.utmCampaign,
-        utm_content: event.attribution?.utmContent,
-        utm_term: event.attribution?.utmTerm,
-        ad_id: event.attribution?.adId,
-        adset_id: event.attribution?.adsetId,
-        campaign_id: event.attribution?.campaignId,
-        placement: event.attribution?.placement,
-        landing_path: event.attribution?.landingPath,
-        source_referrer: event.attribution?.referrer,
-        browser_brands: event.device?.brands,
-        browser_mobile: event.device?.mobile,
-        browser_platform: event.device?.platform,
-        browser_platform_version: event.device?.platformVersion,
-        browser_full_version_list: event.device?.fullVersionList,
-        device_model: event.device?.model,
-        screen_resolution: event.device?.screenResolution,
-        viewport_size: event.device?.viewportSize,
-        device_pixel_ratio: event.device?.devicePixelRatio,
-        timezone_offset: event.device?.timezoneOffset,
-        browser_language: event.device?.browserLanguage,
-        accept_language: event.device?.acceptLanguage
-      }
-    })),
+    data: eligibleEvents.map((event) => buildMetaPayload(event)),
     access_token: accessToken
   };
   if (testEventCode) body.test_event_code = testEventCode;
@@ -711,7 +844,7 @@ export async function sendMetaBatch(
       errorMessage: error instanceof Error ? error.message : "Meta CAPI request failed"
     };
     if (!options.skipRetryLog) {
-      await logCapiResult(env, { event: events[0], kind, attempt: options.attempt }, result);
+      await logCapiResult(env, { event: eligibleEvents[0], kind, attempt: options.attempt }, result);
     }
     return result;
   }
@@ -741,12 +874,12 @@ export async function sendMetaBatch(
       errorMessage: `Meta CAPI failed: ${response.status} ${text}`
     };
     if (!options.skipRetryLog) {
-      await logCapiResult(env, { event: events[0], kind, attempt: options.attempt }, result);
+      await logCapiResult(env, { event: eligibleEvents[0], kind, attempt: options.attempt }, result);
     }
     return result;
   }
 
-  if (eventsReceived !== events.length) {
+  if (eventsReceived !== eligibleEvents.length) {
     const result: SendMetaBatchResult = {
       status: "failed",
       retryable: true,
@@ -754,10 +887,10 @@ export async function sendMetaBatch(
       metaTraceId,
       eventsReceived,
       messages,
-      errorMessage: `Meta CAPI acceptance mismatch: expected ${events.length} events_received, got ${eventsReceived ?? "missing"}`
+      errorMessage: `Meta CAPI acceptance mismatch: expected ${eligibleEvents.length} events_received, got ${eventsReceived ?? "missing"}`
     };
     if (!options.skipRetryLog) {
-      await logCapiResult(env, { event: events[0], kind, attempt: options.attempt }, result);
+      await logCapiResult(env, { event: eligibleEvents[0], kind, attempt: options.attempt }, result);
     }
     return result;
   }
@@ -770,7 +903,7 @@ export async function sendMetaBatch(
     messages
   };
   if (!options.skipRetryLog) {
-    await logCapiResult(env, { event: events[0], kind, attempt: options.attempt }, result);
+    await logCapiResult(env, { event: eligibleEvents[0], kind, attempt: options.attempt }, result);
   }
   return result;
 }
@@ -845,12 +978,22 @@ export function hasPaidAttribution(attribution: TrackingAttribution | undefined)
   const paidSource = attribution.utmSource?.toLowerCase() ?? "";
   return Boolean(
     attribution.fbclid ||
+    attribution.ttclid ||
+    attribution.gclid ||
+    attribution.wbraid ||
+    attribution.gbraid ||
+    attribution.sccid ||
+    attribution.rdtCid ||
     attribution.adId ||
     attribution.adsetId ||
     attribution.campaignId ||
     paidSource === "meta" ||
     paidSource === "facebook" ||
     paidSource === "instagram" ||
+    paidSource === "tiktok" ||
+    paidSource === "google" ||
+    paidSource === "snapchat" ||
+    paidSource === "reddit" ||
     paidMedium.includes("paid") ||
     paidMedium.includes("cpc") ||
     paidMedium.includes("ppc")
@@ -875,7 +1018,7 @@ export function deviceHintsFromRequest(request: Request): DeviceHints | undefine
     screenResolution: boundedHint(url.searchParams.get("sr"), 32),
     viewportSize: boundedHint(url.searchParams.get("vp"), 32),
     devicePixelRatio: boundedHint(url.searchParams.get("dpr"), 16),
-    timezoneOffset: boundedHint(url.searchParams.get("tz"), 16),
+    timezoneOffset: boundedHint(url.searchParams.get("tz"), 64),
     browserLanguage: boundedHint(url.searchParams.get("lang"), 80)
   };
 
@@ -943,6 +1086,7 @@ function fbclidFromFbc(fbc: string): string {
 
 function attributionFromRequest(request: Request): TrackingAttribution {
   const url = new URL(request.url);
+  const cookies = parseCookies(request.headers.get("cookie") ?? "");
   const attribution: TrackingAttribution = {};
   for (const key of TRACKING_QUERY_PARAMS) {
     const value = key === "fbclid" ? queryParamValue(url, key) : url.searchParams.get(key);
@@ -950,13 +1094,21 @@ function attributionFromRequest(request: Request): TrackingAttribution {
       attribution[ATTRIBUTION_KEYS[key]] = value;
     }
   }
-  // Classify ad click-ID traffic sources without storing raw third-party click IDs yet.
+  if (cookies._ttp) {
+    attribution.ttp = cookies._ttp;
+  }
   if (!attribution.utmSource) {
-    if (url.searchParams.has("ttclid")) {
+    if (attribution.ttclid) {
       attribution.utmSource = "tiktok";
       attribution.utmMedium ??= "paid";
-    } else if (url.searchParams.has("gclid") || url.searchParams.has("wbraid") || url.searchParams.has("gbraid")) {
+    } else if (attribution.gclid || attribution.wbraid || attribution.gbraid) {
       attribution.utmSource = "google";
+      attribution.utmMedium ??= "paid";
+    } else if (attribution.sccid) {
+      attribution.utmSource = "snapchat";
+      attribution.utmMedium ??= "paid";
+    } else if (attribution.rdtCid) {
+      attribution.utmSource = "reddit";
       attribution.utmMedium ??= "paid";
     }
   }
@@ -983,7 +1135,13 @@ function hasCampaignAttribution(attribution: TrackingAttribution): boolean {
     attribution.adsetId ||
     attribution.campaignId ||
     attribution.placement ||
-    attribution.fbclid
+    attribution.fbclid ||
+    attribution.ttclid ||
+    attribution.gclid ||
+    attribution.wbraid ||
+    attribution.gbraid ||
+    attribution.sccid ||
+    attribution.rdtCid
   );
 }
 

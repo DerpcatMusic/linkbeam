@@ -2,8 +2,10 @@ import type { APIRoute } from "astro";
 import { getPublishedLink, incrementDailyMetric } from "@lib/db";
 import { defer, getRuntimeEnv } from "@lib/runtime";
 import { isBot, isPrefetchRequest } from "@lib/bots";
+import { resolveConsent } from "@lib/consent";
 import { getMetaCookiesToSet, queueMetaEvent, resolveTrackingCookies } from "@lib/tracking";
 import { recordMetricEvent } from "@lib/metrics";
+import { classifyTrafficQuality } from "@lib/traffic-quality";
 
 const SCREEN_DIM_PATTERN = /^\d{2,5}x\d{2,5}$/;
 
@@ -18,6 +20,13 @@ function isAllowedOrigin(request: Request): boolean {
   } catch {
     return false;
   }
+}
+
+function parseClampedParam(raw: string | null, max: number): number {
+  if (!raw) return 0;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(max, Math.round(n));
 }
 
 /**
@@ -52,7 +61,14 @@ export const POST: APIRoute = async (context) => {
     return new Response(null, { status: 400 });
   }
 
-  const cookiesToSet = getMetaCookiesToSet(request);
+  const consent = resolveConsent(request);
+  const clientTz = url.searchParams.get("tz")?.trim().slice(0, 64) || undefined;
+  const dwellMs = parseClampedParam(url.searchParams.get("dwell"), 3_600_000);
+  const audioMs = parseClampedParam(url.searchParams.get("am"), 3_600_000);
+  const audioPlayed = url.searchParams.get("ap") === "1" || audioMs > 0;
+  const trafficQuality = classifyTrafficQuality(request, clientTz, consent);
+
+  const cookiesToSet = getMetaCookiesToSet(request, { consent });
   const trackingCookies = resolveTrackingCookies(request, cookiesToSet);
 
   const recordAndDispatch = async () => {
@@ -62,7 +78,13 @@ export const POST: APIRoute = async (context) => {
       request,
       cookies: trackingCookies,
       eventId,
-      qualified: true
+      qualified: true,
+      dwellMs,
+      audioMs,
+      audioPlayed,
+      trafficQuality,
+      clientTz,
+      consent
     });
     if (!ledger.inserted) return;
 
@@ -72,7 +94,10 @@ export const POST: APIRoute = async (context) => {
         kind: "view",
         eventName: "PageView",
         eventId,
-        cookies: trackingCookies
+        cookies: trackingCookies,
+        consent,
+        trafficQuality,
+        clientTz
       })
     ]);
   };
