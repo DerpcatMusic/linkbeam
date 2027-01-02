@@ -62,6 +62,16 @@ export interface Destination {
   is_primary: number;
 }
 
+export type TrafficQuality = "clean" | "datacenter" | "tz_mismatch" | "gpc_limited" | "eu_anon";
+export type HandoffStatus = "" | "app_opened" | "web_fallback" | "bounced" | "web_direct";
+export type AdNetwork = "meta" | "tiktok" | "google" | "snap" | "reddit" | "organic";
+
+export interface GeoRoutingRule {
+  country: string;
+  preferredPlatform?: Platform;
+  urlOverrides?: Partial<Record<Platform, string>>;
+}
+
 export interface SmartLink {
   id: string;
   track_id: string;
@@ -78,6 +88,10 @@ export interface SmartLink {
   page_background_style: PageBackgroundStyle;
   button_style: ButtonStyle;
   page_style_options: PageStyleOptions;
+  preview_audio_url?: string | null;
+  geo_routing_json?: string | null;
+  oauth_presave_enabled?: boolean;
+  spotify_track_uri?: string | null;
   release_key?: string | null;
   upc?: string | null;
   release_at?: string | null;

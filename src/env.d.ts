@@ -26,6 +26,11 @@ type Env = {
   SUBSCRIBER_RETENTION_DAYS?: string;
   SPOTIFY_CLIENT_ID?: string;
   SPOTIFY_CLIENT_SECRET?: string;
+  TIKTOK_PIXEL_ID?: string;
+  TIKTOK_ACCESS_TOKEN?: string;
+  GA4_MEASUREMENT_ID?: string;
+  GA4_API_SECRET?: string;
+  PRESAVE_TOKEN_SECRET?: string;
 };
 
 declare namespace App {

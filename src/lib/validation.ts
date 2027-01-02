@@ -54,7 +54,11 @@ export const linkBodySchema = z.object({
   releaseAt: z.string().nullable().optional(),
   pageBackgroundStyle: z.enum(PAGE_BACKGROUND_STYLES).optional(),
   buttonStyle: z.enum(BUTTON_STYLES).optional(),
-  pageStyleOptions: z.record(z.string(), z.unknown()).optional()
+  pageStyleOptions: z.record(z.string(), z.unknown()).optional(),
+  previewAudioUrl: z.url().or(z.literal("")).nullable().optional(),
+  geoRoutingJson: z.string().nullable().optional(),
+  oauthPresaveEnabled: z.boolean().optional(),
+  spotifyTrackUri: z.string().max(160).nullable().optional()
 }).refine((data) => !data.learningClickEventName || data.learningClickEventName !== data.clickEventName, {
   message: "Learning event must differ from the primary click event.",
   path: ["learningClickEventName"]
@@ -87,7 +91,9 @@ export const settingsBodySchema = z.object({
   metaPixelId: z.string().optional(),
   metaApiVersion: z.string().regex(/^v\d+\.\d+$/, "Meta API version must look like v23.0.").or(z.literal("")).optional(),
   metaTestEventCode: z.string().optional(),
-  metaAdAccountId: z.string().optional()
+  metaAdAccountId: z.string().optional(),
+  tiktokPixelId: z.string().optional(),
+  ga4MeasurementId: z.string().optional()
 }).strict();
 
 const onboardingStepIds = [

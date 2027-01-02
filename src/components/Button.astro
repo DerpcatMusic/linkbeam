@@ -4,7 +4,7 @@ import type { HTMLAttributes } from "astro/types";
 interface Props extends HTMLAttributes<"button">, HTMLAttributes<"a"> {
   href?: string;
   type?: "button" | "submit" | "reset";
-  variant?: "primary" | "secondary" | "accent" | "ghost";
+  variant?: "primary" | "secondary" | "accent" | "ghost" | "danger";
   size?: "sm" | "md";
   class?: string;
   disabled?: boolean;
@@ -45,8 +45,8 @@ const classes = ["button", variant !== "primary" ? variant : "", size !== "md" ?
 
 <style>
   .button.sm {
-    min-height: 2rem;
-    padding: var(--linkbeam-space-2) var(--linkbeam-space-3);
+    min-height: 1.95rem;
+    padding: 0.3rem 0.72rem;
     font-size: var(--linkbeam-text-xs);
   }
 

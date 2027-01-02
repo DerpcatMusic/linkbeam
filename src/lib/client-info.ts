@@ -11,10 +11,16 @@ export interface ClientInfo {
   colo: string;
   region: string;
   city: string;
+  metroCode: string;
+  latitude: number | null;
+  longitude: number | null;
   asn: string;
   asOrganization: string;
   timezone: string;
   httpProtocol: string;
+  tcpRtt: number;
+  isEuCountry: boolean;
+  inAppBrowser: boolean;
 }
 
 interface CfAnalyticsFields {
@@ -22,10 +28,22 @@ interface CfAnalyticsFields {
   colo?: string;
   region?: string;
   city?: string;
+  metroCode?: string;
+  latitude?: string | number;
+  longitude?: string | number;
   asn?: number;
   asOrganization?: string;
   timezone?: string;
   httpProtocol?: string;
+  clientTcpRtt?: number;
+  isEUCountry?: string | number | boolean;
+}
+
+const IN_APP_BROWSER_PATTERN =
+  /\b(?:Instagram|FBAN|FBAV|FB_IAB|FBIOS|TikTok|Musical_ly|BytedanceWebview|Snapchat|Line\/|Twitter|X\/\d)/i;
+
+export function isInAppBrowserUserAgent(userAgent: string): boolean {
+  return Boolean(userAgent) && IN_APP_BROWSER_PATTERN.test(userAgent);
 }
 
 export function clientInfoFromRequest(request: Request): ClientInfo {
@@ -48,11 +66,29 @@ export function clientInfoFromRequest(request: Request): ClientInfo {
     colo: bounded(cf?.colo, 16),
     region: bounded(cf?.region, 80),
     city: bounded(cf?.city, 80),
+    metroCode: bounded(cf?.metroCode, 16),
+    latitude: parseCoordinate(cf?.latitude, -90, 90),
+    longitude: parseCoordinate(cf?.longitude, -180, 180),
     asn: cf?.asn ? String(cf.asn) : "",
     asOrganization: bounded(cf?.asOrganization, 160),
     timezone: bounded(cf?.timezone, 80),
-    httpProtocol: bounded(cf?.httpProtocol, 40)
+    httpProtocol: bounded(cf?.httpProtocol, 40),
+    tcpRtt: parseNonNegativeInt(cf?.clientTcpRtt),
+    isEuCountry: cf?.isEUCountry === "1" || cf?.isEUCountry === 1 || cf?.isEUCountry === true,
+    inAppBrowser: isInAppBrowserUserAgent(userAgent)
   };
+}
+
+function parseCoordinate(value: string | number | undefined | null, min: number, max: number): number | null {
+  if (value === undefined || value === null || value === "") return null;
+  const parsed = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(parsed) || parsed < min || parsed > max) return null;
+  return parsed;
+}
+
+function parseNonNegativeInt(value: number | undefined | null): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return 0;
+  return Math.round(value);
 }
 
 function parseDeviceType(userAgent: string, mobileHint: string | null): ClientInfo["deviceType"] {
@@ -68,7 +104,11 @@ function parseBrowser(userAgent: string): { name: string; version: string } {
   const inApp = matchFirst(userAgent, [
     ["Instagram", /Instagram\s+([\d.]+)/i],
     ["Facebook", /\bFB(?:AN|AV)\/([\w.]+)/i],
-    ["TikTok", /(?:TikTok|Musical_ly)[/\s]([\d.]+)/i]
+    ["TikTok", /(?:TikTok|Musical_ly|BytedanceWebview)[/\s_]([\w.]+)/i],
+    ["Snapchat", /Snapchat\/([\d.]+)/i],
+    ["Line", /\bLine\/([\d.]+)/i],
+    ["X", /\bTwitter(?:Android| for iPhone)?[/\s]?([\d.]*)/i],
+    ["X", /\bX\/([\d.]+)/]
   ]);
   if (inApp) return inApp;
 

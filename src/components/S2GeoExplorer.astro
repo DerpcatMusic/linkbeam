@@ -1,0 +1,483 @@
+---
+interface Props {
+  id?: string;
+  title?: string;
+  subtitle?: string;
+  showRegionsTab?: boolean;
+}
+const {
+  id = "s2GeoExplorer",
+  title = "World & City Conversion Explorer",
+  subtitle = "Natural Earth 110m choropleth · Scroll to zoom, drag to pan, or click any country to drill into cities.",
+  showRegionsTab = true
+} = Astro.props;
+---
+
+<section class="s2-card s2-geo-explorer" id={id} aria-label="Interactive Natural Earth geographic explorer">
+  <div class="s2-card-head">
+    <div>
+      <h2>{title}</h2>
+      <p class="s2-card-sub" data-geo-subtitle id="s2GeoSubtitle">{subtitle}</p>
+    </div>
+
+    <div class="s2-geo-controls">
+      <nav class="s2-geo-crumbs" data-geo-crumbs id="s2GeoCrumbs" aria-label="Geographic drill-down breadcrumb">
+        <button type="button" class="s2-crumb is-active" data-geo-reset>🌐 World</button>
+      </nav>
+      <div class="s2-segmented" role="group" aria-label="Geo metric color scale" id="s2GeoMetricToggle">
+        <button type="button" class="s2-seg-btn is-active" data-geo-metric="clicks" aria-pressed="true">Taps</button>
+        <button type="button" class="s2-seg-btn" data-geo-metric="views" aria-pressed="false">Views</button>
+        <button type="button" class="s2-seg-btn" data-geo-metric="ctr" aria-pressed="false">CTR</button>
+        <button type="button" class="s2-seg-btn" data-geo-metric="intent" aria-pressed="false">Intent</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="s2-geo-stage">
+    <div class="s2-map-wrap" data-geo-wrap id="s2GeoMapWrap">
+      <div class="s2-map-toolbar" role="toolbar" aria-label="Map zoom and country jump controls">
+        <div class="s2-map-zoom-group">
+          <button type="button" class="s2-map-btn" data-geo-zoom-in aria-label="Zoom in" title="Zoom in">+</button>
+          <button type="button" class="s2-map-btn" data-geo-zoom-out aria-label="Zoom out" title="Zoom out">−</button>
+          <span class="s2-map-zoom-badge tabular-nums" data-geo-zoom-level>1.0×</span>
+          <button type="button" class="s2-map-btn s2-map-reset-btn" data-geo-zoom-reset title="Reset world view">Reset World</button>
+        </div>
+        <select class="s2-map-jump" data-geo-jump aria-label="Jump to country">
+          <option value="">Jump to country (World)</option>
+        </select>
+      </div>
+
+      <div data-geo-canvas id="s2GeoMapCanvas" class="s2-map-canvas"></div>
+      <div class="s2-map-tooltip" data-geo-tooltip id="s2GeoTooltip" hidden></div>
+
+      <div class="s2-map-legend" aria-hidden="true">
+        <span>0</span>
+        <span class="s2-legend-swatch-zero"></span>
+        <span class="s2-legend-sep">·</span>
+        <span>Low</span>
+        <span class="s2-legend-bar"></span>
+        <span>High</span>
+        <span class="s2-legend-sep">·</span>
+        <span class="s2-legend-pin-dot"></span>
+        <span>City</span>
+      </div>
+    </div>
+
+    <div class="s2-geo-tables">
+      <div class="s2-geo-table-head">
+        <div class="s2-segmented s2-geo-tab-bar" role="tablist" aria-label="Geographic granularity">
+          <button type="button" role="tab" class="s2-seg-btn is-active" data-geo-tab="countries" aria-selected="true">Countries</button>
+          {showRegionsTab && (
+            <button type="button" role="tab" class="s2-seg-btn" data-geo-tab="regions" aria-selected="false">Regions</button>
+          )}
+          <button type="button" role="tab" class="s2-seg-btn" data-geo-tab="cities" aria-selected="false">Cities</button>
+        </div>
+        <span class="s2-geo-sort-hint">Click any column to sort · click a row to zoom & filter</span>
+      </div>
+
+      <div class="admin-table-wrap s2-geo-table-wrap">
+        <table class="s2-table s2-geo-table">
+          <thead>
+            <tr>
+              <th data-geo-sort="name" class="is-sortable" aria-sort="none"><span data-geo-colname id="s2GeoColName">Country</span></th>
+              <th data-geo-sort="views" class="num is-sortable" aria-sort="none">Views</th>
+              <th data-geo-sort="clicks" class="num is-sortable is-sorted" data-sort-dir="desc" aria-sort="descending">Taps</th>
+              <th data-geo-sort="ctr" class="num is-sortable" aria-sort="none">CTR</th>
+              <th data-geo-sort="audio" class="num is-sortable" aria-sort="none">Audio %</th>
+              <th data-geo-sort="dsp" class="is-sortable" aria-sort="none">Top DSP</th>
+              <th data-geo-sort="intent" class="num is-sortable" aria-sort="none">Intent</th>
+            </tr>
+          </thead>
+          <tbody data-geo-tbody id="s2GeoTableBody">
+            <tr><td colspan="7" class="muted">Loading geographic telemetry…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .s2-geo-explorer {
+    --s2-map-ocean: #0c121e;
+    --s2-map-land: #232833;
+    --s2-map-land-hover: #2f384a;
+    --s2-map-border: rgba(255, 255, 255, 0.14);
+    --s2-map-graticule: rgba(255, 255, 255, 0.055);
+    --s2-map-sphere-stroke: rgba(255, 255, 255, 0.12);
+    --s2-map-label-stroke: #0c121e;
+  }
+
+  :global([data-s2-theme="light"]) .s2-geo-explorer {
+    --s2-map-ocean: #eaf0f8;
+    --s2-map-land: #d8e0ec;
+    --s2-map-land-hover: #c5d1e3;
+    --s2-map-border: rgba(20, 32, 56, 0.22);
+    --s2-map-graticule: rgba(20, 32, 56, 0.08);
+    --s2-map-sphere-stroke: rgba(20, 32, 56, 0.18);
+    --s2-map-label-stroke: #ffffff;
+  }
+
+  .s2-geo-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+  }
+
+  .s2-geo-crumbs {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.78rem;
+  }
+
+  :global(.s2-crumb) {
+    border: 1px solid var(--s2-border);
+    background: var(--s2-bg-layer-2);
+    color: var(--s2-text-secondary);
+    padding: 0.22rem 0.62rem;
+    border-radius: 9999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 140ms var(--s2-ease), color 140ms var(--s2-ease);
+  }
+
+  :global(.s2-crumb:hover) {
+    color: var(--s2-text-primary);
+    background: var(--s2-bg-elevated);
+  }
+
+  :global(.s2-crumb.is-active) {
+    background: var(--s2-accent-soft);
+    border-color: rgba(59, 99, 251, 0.42);
+    color: var(--s2-text-primary);
+  }
+
+  :global(.s2-crumb-sep) {
+    color: var(--s2-text-muted);
+    font-size: 0.75rem;
+  }
+
+  .s2-geo-stage {
+    display: grid;
+    gap: 1rem;
+  }
+
+  .s2-map-wrap {
+    position: relative;
+    border-radius: var(--s2-radius-control);
+    background: var(--s2-bg-inset);
+    border: 1px solid var(--s2-border-strong);
+    overflow: hidden;
+    min-height: 18rem;
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+  }
+
+  .s2-map-wrap.is-panning {
+    cursor: grabbing;
+  }
+
+  .s2-map-toolbar {
+    position: absolute;
+    top: 0.65rem;
+    left: 0.65rem;
+    right: 0.65rem;
+    z-index: 6;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    pointer-events: none;
+  }
+
+  .s2-map-zoom-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 9999px;
+    background: color-mix(in srgb, var(--s2-bg-layer-1) 90%, transparent);
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--s2-border-strong);
+    box-shadow: var(--s2-shadow-sm);
+    pointer-events: auto;
+  }
+
+  .s2-map-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.7rem;
+    height: 1.7rem;
+    padding: 0 0.45rem;
+    border: 0;
+    border-radius: 9999px;
+    background: transparent;
+    color: var(--s2-text-primary);
+    font-size: 0.9rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background-color 120ms var(--s2-ease);
+  }
+
+  .s2-map-btn:hover {
+    background: var(--s2-bg-elevated);
+  }
+
+  .s2-map-reset-btn {
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding-inline: 0.6rem;
+    color: var(--s2-text-secondary);
+  }
+
+  .s2-map-reset-btn:hover {
+    color: var(--s2-text-primary);
+  }
+
+  .s2-map-zoom-badge {
+    font-size: 0.7rem;
+    font-weight: 650;
+    color: var(--s2-text-muted);
+    padding-inline: 0.35rem;
+  }
+
+  .s2-map-jump {
+    pointer-events: auto;
+    height: 2rem;
+    max-width: 15rem;
+    padding: 0 0.75rem;
+    border-radius: 9999px;
+    border: 1px solid var(--s2-border-strong);
+    background: color-mix(in srgb, var(--s2-bg-layer-1) 92%, transparent);
+    backdrop-filter: blur(8px);
+    color: var(--s2-text-primary);
+    font-size: 0.76rem;
+    font-weight: 600;
+    box-shadow: var(--s2-shadow-sm);
+    cursor: pointer;
+  }
+
+  .s2-map-canvas {
+    width: 100%;
+    display: block;
+    --geo-pin-scale: 1;
+    --geo-border-scale: 1;
+  }
+
+  .s2-map-canvas :global(svg.s2-world-svg) {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 28rem;
+  }
+
+  .s2-map-canvas :global(.geo-sphere) {
+    fill: var(--s2-map-ocean);
+    stroke: var(--s2-map-sphere-stroke);
+    stroke-width: calc(1px * var(--geo-border-scale));
+  }
+
+  .s2-map-canvas :global(.geo-graticule-path) {
+    fill: none;
+    stroke: var(--s2-map-graticule);
+    stroke-width: calc(0.65px * var(--geo-border-scale));
+  }
+
+  .s2-map-canvas :global(.geo-country) {
+    fill: var(--s2-map-land);
+    stroke: var(--s2-map-border);
+    stroke-width: calc(0.65px * var(--geo-border-scale));
+    stroke-linejoin: round;
+    cursor: pointer;
+    transition: opacity 120ms var(--s2-ease), filter 120ms var(--s2-ease);
+  }
+
+  .s2-map-canvas :global(.geo-country:hover) {
+    filter: brightness(1.16);
+    stroke: var(--s2-text-primary);
+    stroke-width: calc(1.15px * var(--geo-border-scale));
+  }
+
+  .s2-map-canvas :global(.geo-country:not(.has-traffic):hover) {
+    fill: var(--s2-map-land-hover);
+  }
+
+  .s2-map-canvas :global(.geo-country.is-selected) {
+    stroke: #4b8eff;
+    stroke-width: calc(2.1px * var(--geo-border-scale));
+    filter: drop-shadow(0 0 6px rgba(59, 99, 251, 0.55));
+  }
+
+  .s2-map-canvas :global(.geo-pin) {
+    cursor: pointer;
+  }
+
+  .s2-map-canvas :global(.geo-pin-scaled) {
+    transform: scale(var(--geo-pin-scale));
+    transition: transform 120ms var(--s2-ease);
+  }
+
+  .s2-map-canvas :global(.geo-pin:hover .geo-pin-dot) {
+    filter: brightness(1.2);
+  }
+
+  .s2-map-canvas :global(.geo-pin-label) {
+    font-size: 9.5px;
+    font-weight: 650;
+    fill: var(--s2-text-primary);
+    paint-order: stroke;
+    stroke: var(--s2-map-label-stroke);
+    stroke-width: 2.8px;
+    stroke-linejoin: round;
+    pointer-events: none;
+  }
+
+  .s2-map-tooltip {
+    position: absolute;
+    z-index: 12;
+    pointer-events: none;
+    min-width: 13rem;
+    padding: 0.65rem 0.8rem;
+    border-radius: 10px;
+    background: var(--s2-bg-elevated);
+    border: 1px solid var(--s2-border-strong);
+    box-shadow: var(--s2-shadow-pop);
+    color: var(--s2-text-primary);
+    font-size: 0.76rem;
+  }
+
+  .s2-map-tooltip :global(.s2-tip-title) {
+    font-weight: 700;
+    margin-bottom: 0.35rem;
+    font-size: 0.82rem;
+  }
+
+  .s2-map-tooltip :global(.s2-tip-empty) {
+    color: var(--s2-text-muted);
+    font-size: 0.74rem;
+  }
+
+  .s2-map-legend {
+    position: absolute;
+    left: 0.7rem;
+    bottom: 0.65rem;
+    z-index: 5;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.42rem;
+    padding: 0.24rem 0.65rem;
+    border-radius: 9999px;
+    background: color-mix(in srgb, var(--s2-bg-layer-1) 88%, transparent);
+    backdrop-filter: blur(6px);
+    border: 1px solid var(--s2-border);
+    font-size: 0.68rem;
+    font-weight: 600;
+    color: var(--s2-text-secondary);
+    pointer-events: none;
+  }
+
+  .s2-legend-swatch-zero {
+    width: 0.65rem;
+    height: 0.65rem;
+    border-radius: 3px;
+    background: var(--s2-map-land);
+    border: 1px solid var(--s2-map-border);
+  }
+
+  .s2-legend-bar {
+    width: 4.5rem;
+    height: 6px;
+    border-radius: 9999px;
+    background: linear-gradient(90deg, #23356c, #3b63fb, #4092ff, #22b8cf);
+  }
+
+  :global([data-s2-theme="light"]) .s2-legend-bar {
+    background: linear-gradient(90deg, #c2d3ff, #446bfb, #274dea, #0e91a8);
+  }
+
+  .s2-legend-pin-dot {
+    width: 0.52rem;
+    height: 0.52rem;
+    border-radius: 50%;
+    background: #22b8cf;
+    box-shadow: 0 0 0 2px rgba(34, 184, 207, 0.28);
+  }
+
+  .s2-legend-sep {
+    color: var(--s2-text-muted);
+  }
+
+  .s2-geo-tables {
+    display: grid;
+    gap: 0.6rem;
+  }
+
+  .s2-geo-table-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+  }
+
+  .s2-geo-tab-bar {
+    width: fit-content;
+  }
+
+  .s2-geo-sort-hint {
+    font-size: 0.72rem;
+    color: var(--s2-text-muted);
+  }
+
+  .s2-geo-table-wrap {
+    max-height: 21rem;
+    overflow-y: auto;
+    border: 1px solid var(--s2-border);
+    border-radius: var(--s2-radius-control);
+  }
+
+  .s2-geo-table th.is-sortable {
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+  }
+
+  .s2-geo-table th.is-sortable:hover {
+    color: var(--s2-text-primary);
+  }
+
+  .s2-geo-table th.is-sorted {
+    color: var(--s2-accent-hover);
+  }
+
+  .s2-geo-table th.is-sorted[data-sort-dir="desc"]::after {
+    content: " ↓";
+  }
+
+  .s2-geo-table th.is-sorted[data-sort-dir="asc"]::after {
+    content: " ↑";
+  }
+
+  .s2-geo-table :global(tr.is-clickable) {
+    cursor: pointer;
+  }
+
+  .s2-geo-table :global(tr.is-selected) {
+    background: var(--s2-accent-soft);
+  }
+
+  @media (max-width: 640px) {
+    .s2-map-jump {
+      max-width: 11rem;
+    }
+    .s2-map-legend {
+      display: none;
+    }
+  }
+</style>

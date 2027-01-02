@@ -1,6 +1,7 @@
 import { handle } from "@astrojs/cloudflare/handler";
 import { scrubExpiredCapiLogPii } from "@lib/capi-log";
 import { retryFailedCapiEvents } from "@lib/capi-retry";
+import { fulfillDuePresaves } from "@lib/presave-oauth";
 import {
   deleteExpiredMetaEventClaims,
   processConversionDlqBatch,
@@ -20,7 +21,8 @@ export default {
         retryFailedCapiEvents(env),
         deleteExpiredSubscribers(env),
         deleteExpiredMetaEventClaims(env),
-        scrubExpiredCapiLogPii(env)
+        scrubExpiredCapiLogPii(env),
+        fulfillDuePresaves(env)
       ]).then(() => undefined)
     );
   },

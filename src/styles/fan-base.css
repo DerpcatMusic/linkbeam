@@ -42,6 +42,13 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-feature-settings: "cv05" 1, "ss01" 1;
+  overflow-x: clip;
+}
+
+.page-backdrop,
+.page-scrim {
+  contain: layout paint;
+  will-change: transform, opacity;
 }
 
 a {

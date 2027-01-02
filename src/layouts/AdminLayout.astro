@@ -1,5 +1,6 @@
 ---
 import "../styles/global.css";
+import "../styles/spectrum2.css";
 import BaseLayout, { type LayoutHeadProps } from "./BaseLayout.astro";
 
 interface Props extends LayoutHeadProps {
@@ -12,33 +13,81 @@ const classes = [bodyClass].filter(Boolean).join(" ");
 ---
 
 <BaseLayout {...head} surface="admin" bodyClass={classes}>
+  <script is:inline>
+    (() => {
+      const KEY = "linkbeam_s2_theme";
+      const stored = localStorage.getItem(KEY);
+      const theme = stored === "light" || stored === "dark" ? stored : "dark";
+      document.documentElement.dataset.s2Theme = theme;
+    })();
+  </script>
+
   <div class:list={["linkbeam-admin", !fullWidth && "linkbeam-admin--shell"]}>
     <slot />
   </div>
 
+  <div class="s2-toast-stack" id="s2ToastStack" aria-live="polite" aria-atomic="true"></div>
+
   <script is:inline>
     (() => {
       if (!location.pathname.startsWith("/admin")) return;
-      const KEY = "ms_screenshot_safe";
-      const apply = (on) => document.body.classList.toggle("screenshot-safe", on);
-      const sync = () => {
-        const on = localStorage.getItem(KEY) === "1";
-        apply(on);
+      const THEME_KEY = "linkbeam_s2_theme";
+      const SS_KEY = "ms_screenshot_safe";
+
+      const setTheme = (next) => {
+        document.documentElement.dataset.s2Theme = next;
+        localStorage.setItem(THEME_KEY, next);
+        for (const btn of document.querySelectorAll("[data-s2-theme-toggle]")) {
+          btn.setAttribute("aria-label", next === "dark" ? "Switch to light theme" : "Switch to dark theme");
+          btn.setAttribute("title", next === "dark" ? "Switch to light theme" : "Switch to dark theme");
+        }
+      };
+
+      const syncAll = () => {
+        const stored = localStorage.getItem(THEME_KEY);
+        setTheme(stored === "light" ? "light" : "dark");
+        const on = localStorage.getItem(SS_KEY) === "1";
+        document.body.classList.toggle("screenshot-safe", on);
         for (const input of document.querySelectorAll('input[name="screenshotSafeMode"]')) {
           input.checked = on;
         }
       };
-      sync();
+
+      syncAll();
+
+      document.addEventListener("click", (event) => {
+        const btn = event.target instanceof Element ? event.target.closest("[data-s2-theme-toggle]") : null;
+        if (!btn) return;
+        const current = document.documentElement.dataset.s2Theme === "light" ? "light" : "dark";
+        setTheme(current === "dark" ? "light" : "dark");
+      });
+
       document.addEventListener("change", (event) => {
         const target = event.target;
         if (!(target instanceof HTMLInputElement) || target.name !== "screenshotSafeMode") return;
-        localStorage.setItem(KEY, target.checked ? "1" : "0");
-        apply(target.checked);
+        localStorage.setItem(SS_KEY, target.checked ? "1" : "0");
+        document.body.classList.toggle("screenshot-safe", target.checked);
         for (const input of document.querySelectorAll('input[name="screenshotSafeMode"]')) {
           input.checked = target.checked;
         }
       });
-      document.addEventListener("astro:page-load", sync);
+
+      window.s2Toast = (message, variant = "neutral", durationMs = 2800) => {
+        const stack = document.getElementById("s2ToastStack");
+        if (!stack) return;
+        const el = document.createElement("div");
+        el.className = "s2-toast";
+        el.dataset.variant = variant;
+        el.textContent = String(message);
+        stack.appendChild(el);
+        window.setTimeout(() => {
+          el.style.opacity = "0";
+          el.style.transition = "opacity 160ms ease";
+          window.setTimeout(() => el.remove(), 180);
+        }, durationMs);
+      };
+
+      document.addEventListener("astro:page-load", syncAll);
     })();
   </script>
 </BaseLayout>

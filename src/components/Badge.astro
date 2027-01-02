@@ -1,6 +1,6 @@
 ---
 interface Props {
-  variant?: "default" | "success" | "warn" | "danger" | "live" | "presave" | "published" | "draft" | "archived";
+  variant?: "default" | "success" | "warn" | "danger" | "informative" | "live" | "presave" | "published" | "draft" | "archived";
   class?: string;
 }
 
@@ -14,47 +14,54 @@ const classes = ["badge", variant !== "default" ? variant : "", className].filte
   .badge {
     display: inline-flex;
     align-items: center;
-    gap: var(--linkbeam-space-2);
-    padding: 0.22rem 0.55rem;
-    border-radius: var(--linkbeam-radius-pill);
+    gap: 0.35rem;
+    padding: 0.18rem 0.58rem;
+    border-radius: 9999px;
     border: 1px solid var(--linkbeam-border-strong);
-    font-size: var(--linkbeam-text-xs);
-    font-weight: 600;
+    font-size: 0.72rem;
+    font-weight: 650;
     letter-spacing: 0.01em;
+    line-height: 1.25;
     background: var(--linkbeam-surface-2);
     color: var(--linkbeam-muted);
+    white-space: nowrap;
   }
 
-  /* Leading status dot for the live/active states */
   .badge.live::before,
   .badge.presave::before {
     content: "";
-    width: 0.4rem;
-    height: 0.4rem;
+    width: 0.38rem;
+    height: 0.38rem;
     border-radius: 50%;
     background: currentColor;
-    box-shadow: 0 0 0 3px color-mix(in oklch, currentColor 22%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 22%, transparent);
   }
 
   .badge.success,
   .badge.live,
   .badge.published {
     background: var(--linkbeam-success-soft);
-    border-color: color-mix(in oklch, var(--linkbeam-success) 30%, transparent);
+    border-color: color-mix(in srgb, var(--linkbeam-success) 32%, transparent);
     color: var(--linkbeam-success);
   }
 
   .badge.warn,
   .badge.presave {
     background: var(--linkbeam-warn-soft);
-    border-color: color-mix(in oklch, var(--linkbeam-warn) 30%, transparent);
+    border-color: color-mix(in srgb, var(--linkbeam-warn) 32%, transparent);
     color: var(--linkbeam-warn);
   }
 
   .badge.danger {
     background: var(--linkbeam-danger-soft);
-    border-color: color-mix(in oklch, var(--linkbeam-danger) 30%, transparent);
+    border-color: color-mix(in srgb, var(--linkbeam-danger) 32%, transparent);
     color: var(--linkbeam-danger);
+  }
+
+  .badge.informative {
+    background: var(--linkbeam-accent-soft);
+    border-color: color-mix(in srgb, var(--linkbeam-accent) 34%, transparent);
+    color: var(--linkbeam-accent);
   }
 
   .badge.draft,

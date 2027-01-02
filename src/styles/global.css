@@ -383,7 +383,7 @@ button {
 }
 
 .button:active:not(:disabled):not([aria-disabled="true"]) {
-  transform: translateY(1px);
+  transform: scale(0.98);
 }
 
 .button.icon-only {

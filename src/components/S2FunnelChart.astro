@@ -1,0 +1,293 @@
+---
+interface Props {
+  id?: string;
+}
+const { id = "s2FunnelSection" } = Astro.props;
+---
+
+<section class="s2-card s2-funnel-card" id={id} aria-label="Tapered conversion funnel and listener intent">
+  <div class="s2-card-head">
+    <div>
+      <h2>Conversion Funnel & Listener Intent</h2>
+      <p class="s2-card-sub" id="s2FunnelSubtitle">Geometric stage-by-stage retention from ad impressions & landing hits through app handoffs and saves.</p>
+    </div>
+    <div class="s2-funnel-controls">
+      <span class="badge warn" id="s2FunnelBotBadge" hidden></span>
+      <div class="s2-segmented" role="group" aria-label="Funnel display mode" id="s2FunnelModeToggle">
+        <button type="button" class="s2-seg-btn is-active" data-funnel-mode="volume" aria-pressed="true">Volume Funnel</button>
+        <button type="button" class="s2-seg-btn" data-funnel-mode="retention" aria-pressed="false">Retention %</button>
+        <button type="button" class="s2-seg-btn" data-funnel-mode="cost" aria-pressed="false">Cost / Stage</button>
+      </div>
+    </div>
+  </div>
+
+  <p class="s2-funnel-cost-hint" id="s2FunnelCostHint" hidden>
+    Connect a Meta Ad Account ID in Tracking Settings to compute live Cost / View, Cost / Tap, and Cost / Handoff.
+  </p>
+
+  <div class="s2-funnel-layout">
+    <div class="s2-tapered-wrap">
+      <div class="s2-tapered-canvas" id="s2TaperedFunnelCanvas" aria-live="polite">
+        <div class="s2-skeleton" style="height:20rem"></div>
+      </div>
+      <div class="s2-funnel-tooltip" id="s2FunnelTooltip" hidden></div>
+    </div>
+
+    <aside class="s2-intent-rail" aria-label="Engagement and superfan gauges">
+      <div class="s2-gauge-box">
+        <svg class="s2-gauge-svg" viewBox="0 0 120 74" aria-hidden="true">
+          <path d="M 14 64 A 46 46 0 0 1 106 64" fill="none" stroke="var(--s2-bg-layer-1)" stroke-width="10" stroke-linecap="round" />
+          <path id="s2IntentArc" d="M 14 64 A 46 46 0 0 1 106 64" fill="none" stroke="var(--s2-accent)" stroke-width="10" stroke-linecap="round" stroke-dasharray="145" stroke-dashoffset="145" />
+        </svg>
+        <div class="s2-gauge-readout">
+          <strong class="tabular-nums" id="s2IntentScoreVal">—</strong>
+          <span>Avg Intent Score / 100</span>
+        </div>
+      </div>
+
+      <div class="s2-telemetry-mini">
+        <div class="s2-mini-stat">
+          <span class="s2-mini-label">Avg Dwell Time</span>
+          <strong class="tabular-nums" id="s2AvgDwellVal">—</strong>
+        </div>
+        <div class="s2-mini-stat">
+          <span class="s2-mini-label">Avg Audio Listen</span>
+          <strong class="tabular-nums" id="s2AvgAudioVal">—</strong>
+        </div>
+        <div class="s2-mini-stat">
+          <span class="s2-mini-label">Repeat Superfan Rate</span>
+          <strong class="tabular-nums is-positive" id="s2SuperfanRateVal">—</strong>
+        </div>
+        <div class="s2-mini-stat">
+          <span class="s2-mini-label">Multi-Release Fans</span>
+          <strong class="tabular-nums" id="s2MultiReleaseVal">—</strong>
+        </div>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<style>
+  .s2-funnel-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+
+  .s2-funnel-cost-hint {
+    margin: -0.25rem 0 0.75rem;
+    padding: 0.45rem 0.75rem;
+    border-radius: 8px;
+    background: var(--s2-informative-soft);
+    color: var(--s2-text-primary);
+    font-size: 0.76rem;
+    font-weight: 550;
+  }
+
+  .s2-funnel-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.7fr) minmax(15rem, 0.85fr);
+    gap: 1.25rem;
+    align-items: start;
+  }
+
+  .s2-tapered-wrap {
+    position: relative;
+    min-width: 0;
+  }
+
+  .s2-tapered-canvas {
+    width: 100%;
+    position: relative;
+  }
+
+  .s2-tapered-canvas :global(svg.s2-tapered-svg) {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .s2-tapered-canvas :global(.s2-funnel-stage-g) {
+    cursor: pointer;
+  }
+
+  .s2-tapered-canvas :global(.s2-stage-bar) {
+    transition: filter 140ms var(--s2-ease), opacity 140ms var(--s2-ease);
+  }
+
+  .s2-tapered-canvas :global(.s2-funnel-stage-g:hover .s2-stage-bar) {
+    filter: brightness(1.14);
+  }
+
+  .s2-tapered-canvas :global(.s2-stage-index-txt) {
+    font-size: 10.5px;
+    font-weight: 700;
+    fill: var(--s2-text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .s2-tapered-canvas :global(.s2-stage-label-txt) {
+    font-size: 12px;
+    font-weight: 650;
+    fill: var(--s2-text-primary);
+  }
+
+  .s2-tapered-canvas :global(.s2-stage-badge-txt) {
+    font-size: 9.5px;
+    font-weight: 600;
+    fill: var(--s2-notice);
+  }
+
+  .s2-tapered-canvas :global(.s2-stage-bar-val) {
+    font-size: 12px;
+    font-weight: 750;
+    fill: #ffffff;
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+    pointer-events: none;
+  }
+
+  .s2-tapered-canvas :global(.s2-stage-right-val) {
+    font-size: 12px;
+    font-weight: 700;
+    fill: var(--s2-text-primary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .s2-tapered-canvas :global(.s2-stage-right-sub) {
+    font-size: 10px;
+    font-weight: 550;
+    fill: var(--s2-text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .s2-tapered-canvas :global(.s2-step-conv-pill) {
+    fill: var(--s2-bg-elevated);
+    stroke: var(--s2-border-strong);
+    stroke-width: 1px;
+  }
+
+  .s2-tapered-canvas :global(.s2-step-conv-text) {
+    font-size: 9.5px;
+    font-weight: 700;
+    fill: var(--s2-text-primary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .s2-tapered-canvas :global(.s2-drop-text) {
+    font-size: 9.5px;
+    font-weight: 600;
+    fill: var(--s2-text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .s2-funnel-tooltip {
+    position: absolute;
+    z-index: 12;
+    pointer-events: none;
+    min-width: 13rem;
+    padding: 0.65rem 0.8rem;
+    border-radius: 10px;
+    background: var(--s2-bg-elevated);
+    border: 1px solid var(--s2-border-strong);
+    box-shadow: var(--s2-shadow-pop);
+    color: var(--s2-text-primary);
+    font-size: 0.76rem;
+  }
+
+  .s2-funnel-tooltip :global(.s2-tip-title) {
+    font-weight: 700;
+    margin-bottom: 0.35rem;
+    font-size: 0.82rem;
+  }
+
+  .s2-funnel-tooltip :global(.s2-tip-notes) {
+    margin-top: 0.45rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid var(--s2-border);
+    font-size: 0.72rem;
+    color: var(--s2-text-secondary);
+    display: grid;
+    gap: 0.15rem;
+  }
+
+  .s2-intent-rail {
+    display: grid;
+    gap: 0.85rem;
+    padding: 0.9rem;
+    border-radius: var(--s2-radius-control);
+    background: var(--s2-bg-layer-2);
+    border: 1px solid var(--s2-border);
+  }
+
+  .s2-gauge-box {
+    display: grid;
+    justify-items: center;
+    gap: 0.15rem;
+  }
+
+  .s2-gauge-svg {
+    width: 8.5rem;
+    height: auto;
+  }
+
+  .s2-gauge-svg path {
+    transition: stroke-dashoffset 320ms var(--s2-ease), stroke 220ms var(--s2-ease);
+  }
+
+  .s2-gauge-readout {
+    display: grid;
+    justify-items: center;
+    margin-top: -0.9rem;
+  }
+
+  .s2-gauge-readout strong {
+    font-size: 1.55rem;
+    font-weight: 750;
+    letter-spacing: -0.03em;
+    line-height: 1.05;
+  }
+
+  .s2-gauge-readout span {
+    font-size: 0.72rem;
+    color: var(--s2-text-secondary);
+    font-weight: 600;
+  }
+
+  .s2-telemetry-mini {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem;
+  }
+
+  .s2-mini-stat {
+    display: grid;
+    gap: 0.18rem;
+    padding: 0.55rem 0.65rem;
+    border-radius: 8px;
+    background: var(--s2-bg-layer-1);
+    border: 1px solid var(--s2-border);
+  }
+
+  .s2-mini-label {
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--s2-text-muted);
+  }
+
+  .s2-mini-stat strong {
+    font-size: 1rem;
+    font-weight: 700;
+  }
+
+  .s2-mini-stat strong.is-positive {
+    color: var(--s2-positive);
+  }
+
+  @media (max-width: 900px) {
+    .s2-funnel-layout {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

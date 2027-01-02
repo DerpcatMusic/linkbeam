@@ -35,6 +35,10 @@ type LinkRow = {
   release_key?: string | null;
   upc?: string | null;
   release_at?: string | null;
+  preview_audio_url?: string | null;
+  geo_routing_json?: string | null;
+  oauth_presave_enabled?: number | boolean | null;
+  spotify_track_uri?: string | null;
   created_at: string;
   updated_at: string;
   published_at: string | null;
@@ -81,7 +85,73 @@ export async function getLinkByReleaseKey(env: RuntimeEnv, releaseKey: string): 
 export async function listLinks(env: RuntimeEnv): Promise<SmartLink[]> {
   const result = await env.DB.prepare("SELECT * FROM links ORDER BY updated_at DESC LIMIT 100").all<LinkRow>();
   const rows = result.results ?? [];
-  return Promise.all(rows.map((row: LinkRow) => hydrateLink(env, row))).then((links) => links.filter(Boolean) as SmartLink[]);
+  if (rows.length === 0) return [];
+
+  const trackIds = [...new Set(rows.map((row) => row.track_id))];
+  const linkIds = rows.map((row) => row.id);
+  const trackPlaceholders = placeholders(trackIds.length);
+  const linkPlaceholders = placeholders(linkIds.length);
+
+  const [tracksResult, trackArtistsResult, destinationsResult] = await Promise.all([
+    env.DB.prepare(
+      `SELECT tracks.*, COALESCE(artists.name, '') AS artist_name
+       FROM tracks LEFT JOIN artists ON artists.id = tracks.artist_id
+       WHERE tracks.id IN (${trackPlaceholders})`
+    )
+      .bind(...trackIds)
+      .all<Track>(),
+    env.DB.prepare(
+      `SELECT track_artists.track_id, artists.name
+       FROM track_artists JOIN artists ON artists.id = track_artists.artist_id
+       WHERE track_artists.track_id IN (${trackPlaceholders})
+       ORDER BY track_artists.track_id ASC, track_artists.sort_order ASC`
+    )
+      .bind(...trackIds)
+      .all<{ track_id: string; name: string }>(),
+    env.DB.prepare(
+      `SELECT * FROM destinations
+       WHERE link_id IN (${linkPlaceholders})
+       ORDER BY link_id ASC, sort_order ASC`
+    )
+      .bind(...linkIds)
+      .all<Destination>()
+  ]);
+
+  const artistsByTrackId = new Map<string, string[]>();
+  for (const row of trackArtistsResult.results ?? []) {
+    let list = artistsByTrackId.get(row.track_id);
+    if (!list) {
+      list = [];
+      artistsByTrackId.set(row.track_id, list);
+    }
+    list.push(row.name);
+  }
+
+  const tracksById = new Map<string, Track>();
+  for (const track of tracksResult.results ?? []) {
+    const artistNames = artistsByTrackId.get(track.id) ?? [];
+    track.artist_names = artistNames.length > 0 ? artistNames : track.artist_name ? [track.artist_name] : [];
+    track.artist_name = track.artist_names.join(", ");
+    tracksById.set(track.id, track);
+  }
+
+  const destinationsByLinkId = new Map<string, Destination[]>();
+  for (const dest of destinationsResult.results ?? []) {
+    let list = destinationsByLinkId.get(dest.link_id);
+    if (!list) {
+      list = [];
+      destinationsByLinkId.set(dest.link_id, list);
+    }
+    list.push(dest);
+  }
+
+  const links: SmartLink[] = [];
+  for (const row of rows) {
+    const track = tracksById.get(row.track_id);
+    if (!track) continue;
+    links.push(assembleSmartLink(row, track, destinationsByLinkId.get(row.id) ?? []));
+  }
+  return links;
 }
 
 export async function upsertTrackFromImport(env: RuntimeEnv, imported: ImportedTrack, trackId?: string): Promise<Track> {
@@ -164,6 +234,10 @@ export async function createLink(env: RuntimeEnv, input: {
   pageBackgroundStyle?: SmartLink["page_background_style"];
   buttonStyle?: SmartLink["button_style"];
   pageStyleOptions?: PageStyleOptions | null;
+  previewAudioUrl?: string | null;
+  geoRoutingJson?: string | null;
+  oauthPresaveEnabled?: boolean;
+  spotifyTrackUri?: string | null;
 }): Promise<SmartLink> {
   const id = newId("lnk");
   const slug = assertSlug(input.slug);
@@ -172,33 +246,90 @@ export async function createLink(env: RuntimeEnv, input: {
   const styleOptions = serializePageStyleOptions(
     input.pageStyleOptions ? normalizePageStyleOptions(input.pageStyleOptions) : DEFAULT_PAGE_STYLE_OPTIONS
   );
+
+  const columns = [
+    "id",
+    "track_id",
+    "link_name",
+    "slug",
+    "mode",
+    "status",
+    "published_at",
+    "spotify_open_behavior",
+    "spotify_context_url",
+    "paid_click_event_name",
+    "learning_click_event_name",
+    "page_background_style",
+    "button_style",
+    "page_style_options",
+    "release_key",
+    "upc",
+    "release_at"
+  ];
+  const valueExprs = [
+    "?",
+    "?",
+    "?",
+    "?",
+    "?",
+    "?",
+    publishedAt,
+    "?",
+    "?",
+    "?",
+    "?",
+    "?",
+    "?",
+    "?",
+    "?",
+    "?",
+    "?"
+  ];
+  const bindings: unknown[] = [
+    id,
+    input.trackId,
+    input.linkName.trim(),
+    slug,
+    input.mode,
+    status,
+    input.spotifyOpenBehavior ?? "web",
+    emptyToNull(input.spotifyContextUrl),
+    input.paidClickEventName?.trim() || "Stream_Click_Paid",
+    input.learningClickEventName ?? null,
+    input.pageBackgroundStyle ?? DEFAULT_PAGE_BACKGROUND_STYLE,
+    input.buttonStyle ?? DEFAULT_BUTTON_STYLE,
+    styleOptions,
+    emptyToNull(input.releaseKey),
+    emptyToNull(input.upc),
+    emptyToNull(input.releaseAt)
+  ];
+
+  if (input.previewAudioUrl !== undefined) {
+    columns.push("preview_audio_url");
+    valueExprs.push("?");
+    bindings.push(emptyToNull(input.previewAudioUrl));
+  }
+  if (input.geoRoutingJson !== undefined) {
+    columns.push("geo_routing_json");
+    valueExprs.push("?");
+    bindings.push(emptyToNull(input.geoRoutingJson));
+  }
+  if (input.oauthPresaveEnabled !== undefined) {
+    columns.push("oauth_presave_enabled");
+    valueExprs.push("?");
+    bindings.push(input.oauthPresaveEnabled ? 1 : 0);
+  }
+  if (input.spotifyTrackUri !== undefined) {
+    columns.push("spotify_track_uri");
+    valueExprs.push("?");
+    bindings.push(emptyToNull(input.spotifyTrackUri));
+  }
+
   await env.DB.prepare(
-    `INSERT INTO links (
-       id, track_id, link_name, slug, mode, status, published_at,
-       spotify_open_behavior, spotify_context_url, paid_click_event_name, learning_click_event_name,
-       page_background_style, button_style, page_style_options,
-       release_key, upc, release_at
-     )
-     VALUES (?, ?, ?, ?, ?, ?, ${publishedAt}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO links (${columns.join(", ")})
+     VALUES (${valueExprs.join(", ")})`
   )
-    .bind(
-      id,
-      input.trackId,
-      input.linkName.trim(),
-      slug,
-      input.mode,
-      status,
-      input.spotifyOpenBehavior ?? "web",
-      emptyToNull(input.spotifyContextUrl),
-      input.paidClickEventName?.trim() || "Stream_Click_Paid",
-      input.learningClickEventName ?? null,
-      input.pageBackgroundStyle ?? DEFAULT_PAGE_BACKGROUND_STYLE,
-      input.buttonStyle ?? DEFAULT_BUTTON_STYLE,
-      styleOptions,
-      emptyToNull(input.releaseKey),
-      emptyToNull(input.upc),
-      emptyToNull(input.releaseAt)
-    )
+    .bind(...bindings)
     .run();
   await replaceDestinations(env, id, input.destinations);
   const link = await getLinkById(env, id);
@@ -227,6 +358,10 @@ export async function updateLink(env: RuntimeEnv, id: string, input: {
   pageBackgroundStyle?: SmartLink["page_background_style"];
   buttonStyle?: SmartLink["button_style"];
   pageStyleOptions?: PageStyleOptions | null;
+  previewAudioUrl?: string | null;
+  geoRoutingJson?: string | null;
+  oauthPresaveEnabled?: boolean;
+  spotifyTrackUri?: string | null;
 }): Promise<SmartLink> {
   const old = await getLinkById(env, id);
   if (!old) throw new Error("Link not found.");
@@ -291,6 +426,22 @@ export async function updateLink(env: RuntimeEnv, id: string, input: {
         : serializePageStyleOptions(input.pageStyleOptions)
     );
   }
+  if (input.previewAudioUrl !== undefined) {
+    sets.push("preview_audio_url = ?");
+    bindings.push(emptyToNull(input.previewAudioUrl));
+  }
+  if (input.geoRoutingJson !== undefined) {
+    sets.push("geo_routing_json = ?");
+    bindings.push(emptyToNull(input.geoRoutingJson));
+  }
+  if (input.oauthPresaveEnabled !== undefined) {
+    sets.push("oauth_presave_enabled = ?");
+    bindings.push(input.oauthPresaveEnabled ? 1 : 0);
+  }
+  if (input.spotifyTrackUri !== undefined) {
+    sets.push("spotify_track_uri = ?");
+    bindings.push(emptyToNull(input.spotifyTrackUri));
+  }
 
   bindings.push(id);
   await env.DB.prepare(`UPDATE links SET ${sets.join(", ")} WHERE id = ?`).bind(...bindings).run();
@@ -352,6 +503,9 @@ export async function setTrackArtworkObject(env: RuntimeEnv, trackId: string, ke
   )
     .bind(key, trackId)
     .run();
+  if (env.LINK_CACHE) {
+    await env.LINK_CACHE.delete(`artwork-key:${trackId}`).catch(() => {});
+  }
 }
 
 export async function incrementDailyMetric(env: RuntimeEnv, linkId: string, kind: "views" | "clicks" | "presaves", platform = ""): Promise<void> {
@@ -432,15 +586,7 @@ export async function listPublishedLinksForSitemap(env: RuntimeEnv): Promise<Sit
   return result.results ?? [];
 }
 
-async function hydrateLink(env: RuntimeEnv, row: LinkRow): Promise<SmartLink | null> {
-  const [track, destinations] = await Promise.all([
-    getTrackById(env, row.track_id),
-    env.DB.prepare("SELECT * FROM destinations WHERE link_id = ? ORDER BY sort_order ASC")
-      .bind(row.id)
-      .all<Destination>()
-  ]);
-  if (!track) return null;
-
+function assembleSmartLink(row: LinkRow, track: Track, destinations: Destination[]): SmartLink {
   return {
     id: row.id,
     track_id: row.track_id,
@@ -457,6 +603,10 @@ async function hydrateLink(env: RuntimeEnv, row: LinkRow): Promise<SmartLink | n
     page_background_style: normalizePageBackgroundStyle(row.page_background_style),
     button_style: normalizeButtonStyle(row.button_style),
     page_style_options: parsePageStyleOptionsJson(row.page_style_options),
+    preview_audio_url: row.preview_audio_url ?? null,
+    geo_routing_json: row.geo_routing_json ?? null,
+    oauth_presave_enabled: Boolean(row.oauth_presave_enabled),
+    spotify_track_uri: row.spotify_track_uri ?? null,
     release_key: row.release_key ?? null,
     upc: row.upc ?? null,
     release_at: row.release_at ?? null,
@@ -464,8 +614,24 @@ async function hydrateLink(env: RuntimeEnv, row: LinkRow): Promise<SmartLink | n
     updated_at: row.updated_at,
     published_at: row.published_at,
     track,
-    destinations: (destinations.results ?? []) as Destination[]
+    destinations
   };
+}
+
+function placeholders(count: number): string {
+  return Array.from({ length: count }, () => "?").join(", ");
+}
+
+async function hydrateLink(env: RuntimeEnv, row: LinkRow): Promise<SmartLink | null> {
+  const [track, destinations] = await Promise.all([
+    getTrackById(env, row.track_id),
+    env.DB.prepare("SELECT * FROM destinations WHERE link_id = ? ORDER BY sort_order ASC")
+      .bind(row.id)
+      .all<Destination>()
+  ]);
+  if (!track) return null;
+
+  return assembleSmartLink(row, track, (destinations.results ?? []) as Destination[]);
 }
 
 async function getTrackById(env: RuntimeEnv, id: string): Promise<Track | null> {

@@ -1,6 +1,5 @@
 ---
-import LinkEditorLayout from "@components/LinkEditorLayout.astro";
-import LinkEditorPreviewScript from "@components/LinkEditorPreviewScript.astro";
+import AppLayout from "@layouts/AppLayout.astro";
 import AdminLinkNav from "@components/AdminLinkNav.astro";
 import Button from "@components/Button.astro";
 import Field from "@components/Field.astro";
@@ -22,13 +21,21 @@ const link = await getLinkById(env, Astro.params.id ?? "");
 if (!link) return Astro.redirect("/admin", 302);
 
 const destinationMap = Object.fromEntries(link.destinations.map((destination) => [destination.platform, destination.url]));
+const orderedPlatforms: Array<[Platform, string]> = [
+  ...link.destinations.map((d) => [d.platform, platformLabels[d.platform] ?? d.label] as [Platform, string]),
+  ...(Object.entries(platformLabels) as Array<[Platform, string]>).filter(([p]) => !(p in destinationMap))
+];
+
 const artistLabel = link.track.artist_name || "Unknown artist";
 const releaseAt = link.release_at ?? link.track.release_at;
 const releaseLocal = toDatetimeLocal(releaseAt);
 const baseUrl = publicBaseUrl(env, Astro.request).replace(/\/$/, "");
-const platforms = Object.entries(platformLabels) as Array<[Platform, string]>;
 const artworkSrc = artworkPublicPath(link.track);
-const metadataSourceDefault = link.track.source_url ?? link.destinations.find((destination) => destination.platform === "spotify")?.url ?? link.destinations[0]?.url ?? "";
+const metadataSourceDefault =
+  link.track.source_url ??
+  link.destinations.find((d) => d.platform === "spotify")?.url ??
+  link.destinations[0]?.url ??
+  "";
 const effectiveMode = effectiveLinkMode(link);
 const days = daysUntilRelease(releaseAt);
 const identityBadges = [
@@ -39,502 +46,430 @@ const identityBadges = [
 ];
 ---
 
-<LinkEditorLayout title="" showHeader={false}>
-  <AdminLinkNav
-    slot="top"
-    linkId={link.id}
-    slug={link.slug}
-    linkName={link.link_name}
-    trackTitle={link.track.title}
-    artistName={artistLabel}
-    activeTab="edit"
-    artworkSrc={artworkSrc}
-    badges={identityBadges}
-  />
+<AppLayout title={`Edit · ${link.link_name}`} fullWidth bodyClass="s2-studio-body">
+  <main
+    class="s2-studio"
+    data-s2-studio
+    data-studio-mode="edit"
+    data-link-id={link.id}
+    data-import-endpoint="/api/admin/import-track"
+  >
+    <div class="s2-studio__inspector">
+      <div class="s2-studio__inspector-inner">
+        <AdminLinkNav
+          linkId={link.id}
+          slug={link.slug}
+          linkName={link.link_name}
+          trackTitle={link.track.title}
+          artistName={artistLabel}
+          activeTab="edit"
+          artworkSrc={artworkSrc}
+          badges={identityBadges}
+        />
 
-  {(link.track.isrc || link.track.source_url) && (
-    <p class="track-caption">
-        {link.track.isrc && <span>ISRC <span class="mono">{link.track.isrc}</span></span>}
-        {link.track.isrc && link.track.source_url && <span class="sep" aria-hidden="true">·</span>}
-        {link.track.source_url && (
-          <a href={link.track.source_url} target="_blank" rel="noreferrer">
-            Imported from {link.track.source_provider}
-            <svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h6v6" /><path d="M13 7l-7 7" /></svg>
-          </a>
-        )}
-      </p>
-    )}
-
-    <form id="linkForm">
-      <input type="hidden" name="trackId" id="trackId" value={link.track_id} />
-      <input type="hidden" id="title" name="title" value={link.track.title} />
-      <input type="hidden" id="artistName" name="artistName" value={artistLabel} />
-      <input type="hidden" id="trackPalette" name="trackPalette" value={link.track.palette ?? ""} />
-      <input type="hidden" id="artworkUrl" name="artworkUrl" value={artworkSrc} />
-
-      <section class="form-block">
-        <div class="block-head">
-          <h2 class="section-title">Metadata source</h2>
-          <p class="block-copy">Refresh title, artists, artwork, date, and store URLs.</p>
-        </div>
-        <div class="block-body">
-          <div class="metadata-row">
-            <Field label="Streaming URL" for="metadataSource">
-              <input id="metadataSource" name="metadataSource" value={metadataSourceDefault} placeholder="https://open.spotify.com/..." />
-            </Field>
-            <Button variant="secondary" id="refreshMetadataButton" type="button">Refresh metadata</Button>
+        <div class="s2-draft-banner" id="studioDraftBanner" hidden>
+          <span>Unsaved local draft found for this release.</span>
+          <div class="s2-actions">
+            <Button variant="accent" size="sm" type="button" data-restore-draft>Restore</Button>
+            <Button variant="ghost" size="sm" type="button" data-discard-draft>Discard</Button>
           </div>
-          <p class="muted metadata-status" id="metadataStatus" aria-live="polite"></p>
         </div>
-      </section>
 
-      <section class="form-block">
-        <div class="block-head">
-          <h2 class="section-title">Public link</h2>
-          <p class="block-copy">Name and URL fans see.</p>
+        <div class="s2-studio-tabbar" role="tablist" aria-label="Studio editor sections">
+          <button type="button" role="tab" class="s2-seg-btn is-active" data-studio-tab="release" aria-selected="true">Release & DSPs</button>
+          <button type="button" role="tab" class="s2-seg-btn" data-studio-tab="design" aria-selected="false">Design & Motion</button>
+          <button type="button" role="tab" class="s2-seg-btn" data-studio-tab="audio" aria-selected="false">Audio & Pre-Save</button>
+          <button type="button" role="tab" class="s2-seg-btn" data-studio-tab="tracking" aria-selected="false">Tracking & Routing</button>
         </div>
-        <div class="block-body field-grid">
-          <Field label="Campaign name" for="linkName">
-            <input id="linkName" name="linkName" required value={link.link_name} />
-          </Field>
-          <Field label="Share URL" for="slug">
-            <div class="slug-field">
-              <span>{baseUrl}/</span>
-              <input id="slug" name="slug" required value={link.slug} />
+
+        <form id="linkForm" class="s2-studio-form">
+          <input type="hidden" name="trackId" id="trackId" value={link.track_id} />
+          <input type="hidden" id="title" name="title" value={link.track.title} />
+          <input type="hidden" id="artistName" name="artistName" value={artistLabel} />
+          <input type="hidden" id="isrc" name="isrc" value={link.track.isrc ?? ""} />
+          <input type="hidden" id="trackPalette" name="trackPalette" value={link.track.palette ?? ""} />
+          <input type="hidden" id="artworkUrl" name="artworkUrl" value={artworkSrc} />
+          <input type="hidden" id="geoRoutingJson" name="geoRoutingJson" value={link.geo_routing_json ?? ""} />
+
+          <!-- TAB 1: RELEASE & DSPs -->
+          <div class="s2-tab-panel" data-studio-panel="release">
+            <section class="s2-card">
+              <div class="s2-card-head">
+                <div>
+                  <h2>Metadata Refresh</h2>
+                  <p class="s2-card-sub">Re-sync title, artists, artwork palette, and store URLs from any streaming link.</p>
+                </div>
+                {link.track.isrc && <code class="mono-chip">ISRC {link.track.isrc}</code>}
+              </div>
+              <div class="metadata-row">
+                <Field label="Streaming URL or ISRC" for="metadataSource">
+                  <input id="metadataSource" name="metadataSource" value={metadataSourceDefault} placeholder="https://open.spotify.com/track/..." />
+                </Field>
+                <Button variant="secondary" id="refreshMetadataButton" type="button">Refresh metadata</Button>
+              </div>
+              <p class="muted status-line" id="metadataStatus" aria-live="polite"></p>
+            </section>
+
+            <section class="s2-card">
+              <div class="s2-card-head">
+                <div>
+                  <h2>Public Release & Launch</h2>
+                  <p class="s2-card-sub" id="modeHint">A future release date automatically switches to Pre-release mode.</p>
+                </div>
+              </div>
+              <div class="s2-field-grid">
+                <Field label="Campaign name" for="linkName">
+                  <input id="linkName" name="linkName" required value={link.link_name} />
+                </Field>
+                <Field label="Share URL" for="slug">
+                  <div class="slug-field">
+                    <span>{baseUrl}/</span>
+                    <input id="slug" name="slug" required value={link.slug} />
+                  </div>
+                </Field>
+                <Field label="Release date" for="releaseAt" hint={link.track.release_at ? `Stored as ${formatShortDate(link.track.release_at)}` : "Leave empty for live link"}>
+                  <input id="releaseAt" name="releaseAt" type="datetime-local" value={releaseLocal} />
+                </Field>
+                <Field label="Mode" for="mode">
+                  <select id="mode" name="mode">
+                    <option value="live" selected={link.mode === "live"}>Live now</option>
+                    <option value="presave" selected={link.mode === "presave"}>Pre-release until launch</option>
+                  </select>
+                </Field>
+              </div>
+            </section>
+
+            <section class="s2-card">
+              <div class="s2-card-head">
+                <div>
+                  <h2>DSP Destinations</h2>
+                  <p class="s2-card-sub">Drag handles or use arrows to reorder priority. Empty stores stay hidden.</p>
+                </div>
+              </div>
+              <div class="studio-dest-list" id="studioDestList">
+                {orderedPlatforms.map(([platform, label]) => (
+                  <div
+                    class:list={["studio-dest-item", destinationMap[platform] && "has-value"]}
+                    draggable="true"
+                    data-platform={platform}
+                  >
+                    <span class="drag-handle" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
+                    <PlatformIcon platform={platform} size={20} tint />
+                    <span class="dest-name">{label}</span>
+                    <input
+                      id={`dest-${platform}`}
+                      name={`destinations.${platform}`}
+                      value={destinationMap[platform] ?? ""}
+                      placeholder={`Paste ${label} URL`}
+                    />
+                    <span class="dest-url-pill" data-url-status></span>
+                    <div class="dest-arrows">
+                      <button type="button" class="arrow-btn" data-move-up aria-label={`Move ${label} up`}>↑</button>
+                      <button type="button" class="arrow-btn" data-move-down aria-label={`Move ${label} down`}>↓</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </div>
+
+          <!-- TAB 2: DESIGN & MOTION -->
+          <div class="s2-tab-panel" data-studio-panel="design" hidden>
+            <section class="s2-card">
+              <div class="s2-card-head">
+                <div>
+                  <h2>Extracted Artwork Palette</h2>
+                  <p class="s2-card-sub">Automatically derived from cover art for release-first fan styling.</p>
+                </div>
+                <div class="s2-swatches-row" id="studioPaletteSwatches"></div>
+              </div>
+            </section>
+
+            <section class="s2-card">
+              <PageStyleFields
+                backgroundStyle={link.page_background_style}
+                buttonStyle={link.button_style}
+                pageStyleOptions={link.page_style_options}
+                paletteJson={link.track.palette}
+              />
+            </section>
+          </div>
+
+          <!-- TAB 3: AUDIO & PRE-SAVE -->
+          <div class="s2-tab-panel" data-studio-panel="audio" hidden>
+            <section class="s2-card">
+              <div class="s2-card-head">
+                <div>
+                  <h2>30-Second Audio Preview Hook</h2>
+                  <p class="s2-card-sub">Plays directly on the fan card and tracks Audio Preview engagement in your conversion funnel.</p>
+                </div>
+              </div>
+              <div class="s2-audio-box">
+                <Field label="Preview Audio URL (MP3 / M4A)" for="previewAudioUrl" hint="Direct HTTPS audio file URL (e.g. R2 bucket or preview snippet).">
+                  <input id="previewAudioUrl" name="previewAudioUrl" value={link.preview_audio_url ?? ""} placeholder="https://cdn.example.com/preview-hook.mp3" />
+                </Field>
+                <div class="s2-actions">
+                  <Button variant="secondary" size="sm" type="button" id="studioAudioTestBtn">Test 30s Preview</Button>
+                  <span class="muted" id="studioAudioStatus" style="font-size:0.8rem"></span>
+                </div>
+                <audio id="studioAudioPlayer" preload="none"></audio>
+              </div>
+            </section>
+
+            <section class="s2-card">
+              <div class="s2-card-head">
+                <div>
+                  <h2>Native Spotify OAuth Pre-Save</h2>
+                  <p class="s2-card-sub">Capture one-tap Spotify OAuth authorizations and auto-save on release day.</p>
+                </div>
+                <label class="s2-switch">
+                  <input type="checkbox" id="oauthPresaveEnabled" name="oauthPresaveEnabled" checked={Boolean(link.oauth_presave_enabled)} />
+                  <span style="font-size:0.82rem;font-weight:600">Enable OAuth Pre-Save</span>
+                </label>
+              </div>
+              <div class="metadata-row">
+                <Field label="Spotify Track URI" for="spotifyTrackUri" hint="Required for automatic release-day library save (e.g. spotify:track:4cOdK2wGLETKBW3PvgPWqT).">
+                  <input id="spotifyTrackUri" name="spotifyTrackUri" value={link.spotify_track_uri ?? ""} placeholder="spotify:track:..." />
+                </Field>
+                <Button variant="secondary" size="sm" type="button" id="studioExtractSpotifyUri">Extract from Spotify URL</Button>
+              </div>
+            </section>
+          </div>
+
+          <!-- TAB 4: TRACKING & ROUTING -->
+          <div class="s2-tab-panel" data-studio-panel="tracking" hidden>
+            <section class="s2-card">
+              <div class="s2-card-head">
+                <div>
+                  <h2>Spotify App Handoff & Open Behavior</h2>
+                  <p class="s2-card-sub">Open directly inside the Spotify app or route through a playlist context.</p>
+                </div>
+              </div>
+              <div class="s2-field-grid">
+                <Field label="Open mode" for="spotifyOpenBehavior">
+                  <select id="spotifyOpenBehavior" name="spotifyOpenBehavior">
+                    <option value="web" selected={link.spotify_open_behavior === "web"}>Web link</option>
+                    <option value="playlist_context" selected={link.spotify_open_behavior === "playlist_context"}>Web link with playlist context</option>
+                    <option value="app_first" selected={link.spotify_open_behavior === "app_first"}>Try Spotify app, fallback to web</option>
+                  </select>
+                </Field>
+                <Field label="Playlist context URL" for="spotifyContextUrl" hint="Optional playlist URL or spotify:playlist URI">
+                  <input id="spotifyContextUrl" name="spotifyContextUrl" value={link.spotify_context_url ?? ""} placeholder="https://open.spotify.com/playlist/..." />
+                </Field>
+              </div>
+            </section>
+
+            <section class="s2-card">
+              <div class="s2-card-head">
+                <div>
+                  <h2>Conversion Events</h2>
+                  <p class="s2-card-sub">Landing hits always fire PageView. Configure your primary DSP tap conversion and optional learning event.</p>
+                </div>
+              </div>
+              <div class="s2-field-grid">
+                <Field label="Click conversion event" for="clickEventName" hint="Default: Lead (pre-release) or ViewContent (live).">
+                  <select id="clickEventName" name="clickEventName">
+                    <option value="ViewContent" selected={(link.click_event_name ?? "ViewContent") === "ViewContent"}>ViewContent</option>
+                    <option value="Lead" selected={link.click_event_name === "Lead"}>Lead</option>
+                    <option value="Stream_Click" selected={link.click_event_name === "Stream_Click"}>Stream_Click</option>
+                  </select>
+                </Field>
+                <Field label="Parallel learning event" for="learningClickEventName" hint="Optional secondary event (e.g. Stream_Click alongside ViewContent).">
+                  <select id="learningClickEventName" name="learningClickEventName">
+                    <option value="" selected={!link.learning_click_event_name}>None</option>
+                    <option value="ViewContent" selected={link.learning_click_event_name === "ViewContent"}>ViewContent</option>
+                    <option value="Lead" selected={link.learning_click_event_name === "Lead"}>Lead</option>
+                    <option value="Stream_Click" selected={link.learning_click_event_name === "Stream_Click"}>Stream_Click</option>
+                  </select>
+                </Field>
+              </div>
+            </section>
+
+            <section class="s2-card">
+              <div class="s2-card-head">
+                <div>
+                  <h2>Geo-Routing Rules</h2>
+                  <p class="s2-card-sub">Promote a preferred DSP or custom regional store URL per country (ISO2).</p>
+                </div>
+                <Button variant="secondary" size="sm" type="button" id="studioAddGeoRule"><Icon name="plus" /> Add rule</Button>
+              </div>
+              <div class="geo-rules-list" id="studioGeoRulesList"></div>
+            </section>
+          </div>
+
+          <!-- STICKY FOOTER BAR -->
+          <div class="s2-studio-footer">
+            <div class="s2-actions">
+              <Button variant="accent" type="submit">Save changes</Button>
+              <span class="badge success" id="studioDirtyBadge">Saved</span>
+              <span class="muted status-line" id="saveStatus" aria-live="polite">⌘S to save</span>
             </div>
-          </Field>
-        </div>
-      </section>
-
-      <section class="form-block">
-        <div class="block-head">
-          <h2 class="section-title">Release behavior</h2>
-          <p class="block-copy" id="modeHint">A future release date switches to a pre-release page.</p>
-        </div>
-        <div class="block-body field-grid">
-          <Field label="Release date" for="releaseAt" hint={link.track.release_at ? `Stored as ${formatShortDate(link.track.release_at)}` : "Leave empty for a live link"}>
-            <input id="releaseAt" name="releaseAt" type="datetime-local" value={releaseLocal} />
-          </Field>
-          <Field label="Mode" for="mode">
-            <select id="mode" name="mode">
-              <option value="live" selected={link.mode === "live"}>Live now</option>
-              <option value="presave" selected={link.mode === "presave"}>Pre-release until launch</option>
-            </select>
-          </Field>
-        </div>
-      </section>
-
-      <section class="form-block">
-        <div class="block-head">
-          <h2 class="section-title">Destinations</h2>
-          <p class="block-copy">Empty stores stay hidden from fans.</p>
-        </div>
-        <div class="block-body">
-          <div class="dest-list">
-            {platforms.map(([platform, label]) => (
-              <label class:list={["dest-item", destinationMap[platform] && "has-value"]} for={`dest-${platform}`}>
-                <PlatformIcon platform={platform} size={20} tint />
-                <span class="dest-name">{label}</span>
-                <input
-                  id={`dest-${platform}`}
-                  name={`destinations.${platform}`}
-                  value={destinationMap[platform] ?? ""}
-                  placeholder={`Paste ${label} URL`}
-                />
-              </label>
-            ))}
+            <div class="s2-actions">
+              <Button variant="secondary" size="sm" id="publishButton" type="button">Publish</Button>
+              <Button variant="ghost" size="sm" id="archiveButton" type="button"><Icon name="archive" /> Archive</Button>
+              <Button variant="danger" size="sm" id="deleteButton" type="button"><Icon name="trash" /> Delete</Button>
+            </div>
           </div>
-        </div>
-      </section>
+        </form>
+      </div>
+    </div>
 
-      <PageStyleFields
-        backgroundStyle={link.page_background_style}
-        buttonStyle={link.button_style}
-        pageStyleOptions={link.page_style_options}
-        paletteJson={link.track.palette}
-      />
+    <aside class="s2-studio__stage" aria-label="Live device preview">
+      <div class="s2-stage-bar">
+        <div class="s2-segmented" id="studioDeviceGroup" role="group" aria-label="Preview device">
+          <button type="button" class="s2-seg-btn is-active" data-device="ig" aria-pressed="true">IG WebView</button>
+          <button type="button" class="s2-seg-btn" data-device="ios" aria-pressed="false">iOS Safari</button>
+          <button type="button" class="s2-seg-btn" data-device="android" aria-pressed="false">Android</button>
+          <button type="button" class="s2-seg-btn" data-device="desktop" aria-pressed="false">Desktop</button>
+        </div>
 
-      <section class="form-block">
-        <div class="block-head">
-          <h2 class="section-title">Spotify open behavior</h2>
-          <p class="block-copy">Use playlist context or try app-first opening without skipping tracking.</p>
-        </div>
-        <div class="block-body field-grid">
-          <Field label="Open mode" for="spotifyOpenBehavior">
-            <select id="spotifyOpenBehavior" name="spotifyOpenBehavior">
-              <option value="web" selected={link.spotify_open_behavior === "web"}>Web link</option>
-              <option value="playlist_context" selected={link.spotify_open_behavior === "playlist_context"}>Web link with playlist context</option>
-              <option value="app_first" selected={link.spotify_open_behavior === "app_first"}>Try Spotify app, fallback to web</option>
-            </select>
-          </Field>
-          <Field label="Playlist context URL" for="spotifyContextUrl" hint="Optional playlist URL or spotify:playlist URI">
-            <input id="spotifyContextUrl" name="spotifyContextUrl" value={link.spotify_context_url ?? ""} placeholder="https://open.spotify.com/playlist/..." />
-          </Field>
-        </div>
-      </section>
-
-      <section class="form-block">
-        <div class="block-head">
-          <h2 class="section-title">Tracking events</h2>
-          <p class="block-copy">Keep ViewContent active while optionally collecting Stream_Click in parallel.</p>
-        </div>
-        <div class="block-body field-grid">
-          <Field label="View event name" for="viewEventName" hint="Landing page always fires PageView; this field is no longer applied.">
-            <select id="viewEventName" name="viewEventName">
-              <option value="PageView" selected={link.view_event_name === "PageView"}>PageView</option>
-              <option value="ViewContent" selected={link.view_event_name === "ViewContent"}>ViewContent</option>
-            </select>
-          </Field>
-          <Field label="Click event name" for="clickEventName" hint="The streaming tap = your conversion. Default: Lead (pre-release), ViewContent (live)">
-            <select id="clickEventName" name="clickEventName">
-              <option value="ViewContent" selected={(link.click_event_name ?? "ViewContent") === "ViewContent"}>ViewContent</option>
-              <option value="Lead" selected={link.click_event_name === "Lead"}>Lead</option>
-              <option value="Stream_Click" selected={link.click_event_name === "Stream_Click"}>Stream_Click</option>
-            </select>
-          </Field>
-          <Field label="Learning event" for="learningClickEventName" hint="Optional parallel signal. Select Stream_Click to collect data without replacing ViewContent.">
-            <select id="learningClickEventName" name="learningClickEventName">
-              <option value="" selected={!link.learning_click_event_name}>None</option>
-              <option value="ViewContent" selected={link.learning_click_event_name === "ViewContent"}>ViewContent</option>
-              <option value="Lead" selected={link.learning_click_event_name === "Lead"}>Lead</option>
-              <option value="Stream_Click" selected={link.learning_click_event_name === "Stream_Click"}>Stream_Click</option>
-            </select>
-          </Field>
-        </div>
-      </section>
-
-      <div class="edit-footer">
-        <div class="footer-primary">
-          <Button variant="accent" type="submit">Save changes</Button>
-          <span class="muted save-status" id="saveStatus" aria-live="polite">Status: {link.status}</span>
-        </div>
-        <div class="admin-toolbar footer-secondary">
-          <Button variant="secondary" id="publishButton" type="button">Publish</Button>
-          <Button variant="ghost" id="archiveButton" type="button"><Icon name="archive" /> Archive</Button>
-          <Button class="danger" id="deleteButton" type="button"><Icon name="trash" /> Delete</Button>
+        <div class="s2-stage-right">
+          <div class="s2-segmented" id="studioPreviewModeGroup" role="group" aria-label="Preview release state">
+            <button type="button" class="s2-seg-btn is-active" data-preview-mode="auto" aria-pressed="true">Auto</button>
+            <button type="button" class="s2-seg-btn" data-preview-mode="live" aria-pressed="false">Live</button>
+            <button type="button" class="s2-seg-btn" data-preview-mode="presave" aria-pressed="false">Pre-release</button>
+          </div>
+          <div class="s2-swatches-row" id="studioStageSwatches" aria-hidden="true"></div>
+          <span class="badge informative" id="studioPreviewStatus">Live</span>
         </div>
       </div>
-    </form>
 
-  <script is:inline define:vars={{ linkId: link.id }}>
-    const form = document.querySelector("#linkForm");
-    const saveStatus = document.querySelector("#saveStatus");
-    const publishButton = document.querySelector("#publishButton");
-    const archiveButton = document.querySelector("#archiveButton");
-    const deleteButton = document.querySelector("#deleteButton");
-    const metadataSource = document.querySelector("#metadataSource");
-    const refreshMetadataButton = document.querySelector("#refreshMetadataButton");
-    const metadataStatus = document.querySelector("#metadataStatus");
-    const releaseAt = document.querySelector("#releaseAt");
-    const mode = document.querySelector("#mode");
-    const modeHint = document.querySelector("#modeHint");
+      <div class="s2-stage-canvas">
+        <div class="s2-device-bezel" id="studioPreviewBezel" data-device="ig">
+          <div class="s2-ig-chrome" aria-hidden="true">
+            <span>×</span>
+            <strong>{baseUrl.replace(/^https?:\/\//, "")}/{link.slug}</strong>
+            <span>•••</span>
+          </div>
+          <iframe
+            id="linkPreviewFrame"
+            title="Fan smartlink preview"
+            loading="lazy"
+            sandbox="allow-scripts allow-same-origin"
+          ></iframe>
+        </div>
+      </div>
+    </aside>
+  </main>
 
-    function value(id) {
-      return document.querySelector(id).value.trim();
-    }
-
-    function setValue(id, next) {
-      const input = document.querySelector(id);
-      if (input && next) input.value = next;
-    }
-
-    function toDatetimeLocal(iso) {
-      if (!iso) return "";
-      const date = new Date(iso);
-      if (Number.isNaN(date.getTime())) return iso.length >= 10 ? `${iso.slice(0, 10)}T00:00` : "";
-      const pad = (n) => String(n).padStart(2, "0");
-      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-    }
-
-    function fromDatetimeLocal(value) {
-      if (!value) return null;
-      const date = new Date(value);
-      return Number.isNaN(date.getTime()) ? value : date.toISOString();
-    }
-
-    function syncModeFromRelease() {
-      const raw = value("#releaseAt");
-      if (!raw) {
-        mode.value = "live";
-        modeHint.textContent = "No release date — live now.";
-        return;
-      }
-      const date = new Date(raw);
-      if (!Number.isNaN(date.getTime()) && date.getTime() > Date.now()) {
-        mode.value = "presave";
-        modeHint.textContent = "Future date — pre-release until launch.";
-        return;
-      }
-      mode.value = "live";
-      modeHint.textContent = "Date passed — live now.";
-    }
-
-    function payload(extra = {}) {
-      const destinations = {};
-      for (const input of form.querySelectorAll("[name^='destinations.']")) {
-        destinations[input.name.replace("destinations.", "")] = input.value.trim();
-      }
-      const clickEventName = value("#clickEventName");
-      return {
-        trackId: value("#trackId"),
-        linkName: value("#linkName"),
-        slug: value("#slug"),
-        mode: value("#mode"),
-        viewEventName: value("#viewEventName"),
-        clickEventName: clickEventName || null,
-        learningClickEventName: value("#learningClickEventName") || null,
-        spotifyOpenBehavior: value("#spotifyOpenBehavior") || "web",
-        spotifyContextUrl: value("#spotifyContextUrl") || null,
-        pageBackgroundStyle: form.querySelector("input[name='pageBackgroundStyle']:checked")?.value || "blur",
-        buttonStyle: form.querySelector("input[name='buttonStyle']:checked")?.value || "monochrome",
-        pageStyleOptions: typeof window.collectPageStyleOptions === "function"
-          ? window.collectPageStyleOptions()
-          : undefined,
-        releaseAt: fromDatetimeLocal(value("#releaseAt")),
-        destinations,
-        ...extra
-      };
-    }
-
-    async function saveLinkChanges() {
-      const response = await fetch(`/api/admin/links/${linkId}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload())
-      });
-      const data = await response.json();
-      return { response, data };
-    }
-
-    releaseAt.addEventListener("change", syncModeFromRelease);
-    syncModeFromRelease();
-
-    // Light up a store's brand mark the moment it has a URL.
-    for (const input of form.querySelectorAll(".dest-item input")) {
-      input.addEventListener("input", () => {
-        input.closest(".dest-item")?.classList.toggle("has-value", input.value.trim() !== "");
-      });
-    }
-
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      saveStatus.textContent = "Saving…";
-      const { response, data } = await saveLinkChanges();
-      saveStatus.textContent = response.ok ? "Saved." : data.error || "Save failed.";
-    });
-
-    refreshMetadataButton.addEventListener("click", async () => {
-      const source = metadataSource.value.trim();
-      if (!source) {
-        metadataStatus.textContent = "Paste a streaming URL first.";
-        return;
-      }
-      refreshMetadataButton.disabled = true;
-      metadataStatus.textContent = "Refreshing…";
-      try {
-        const response = await fetch("/api/admin/import-track", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            importInput: source,
-            trackId: value("#trackId")
-          })
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          metadataStatus.textContent = data.error || "Refresh failed.";
-          return;
-        }
-        const imported = data.imported || {};
-        if (data.track?.id) setValue("#trackId", data.track.id);
-        if (imported.title) {
-          setValue("#title", imported.title);
-          setValue("#linkName", imported.title);
-        }
-        if (imported.artistName || imported.artistNames?.length) {
-          setValue("#artistName", (imported.artistNames || []).join(", ") || imported.artistName);
-        }
-        if (imported.artworkUrl) setValue("#artworkUrl", imported.artworkUrl);
-        if (imported.palette) {
-          setValue("#trackPalette", typeof imported.palette === "string" ? imported.palette : JSON.stringify(imported.palette));
-        }
-        window.updateLinkEditorPreview?.({
-          artworkUrl: imported.artworkUrl,
-          palette: imported.palette ? (typeof imported.palette === "string" ? imported.palette : JSON.stringify(imported.palette)) : undefined
-        });
-        if (imported.releaseAt) {
-          setValue("#releaseAt", toDatetimeLocal(imported.releaseAt));
-          syncModeFromRelease();
-        }
-        for (const [platform, url] of Object.entries(imported.destinations || {})) {
-          const input = document.querySelector(`#dest-${platform}`);
-          if (input && url) {
-            input.value = url;
-            input.closest(".dest-item")?.classList.add("has-value");
-          }
-        }
-
-        metadataStatus.textContent = "Saving refreshed link…";
-        const saved = await saveLinkChanges();
-        if (!saved.response.ok) {
-          metadataStatus.textContent = saved.data.error || "Metadata refreshed, but link save failed.";
-          return;
-        }
-        metadataStatus.textContent = "Metadata refreshed.";
-        window.setTimeout(() => window.location.reload(), 350);
-      } finally {
-        refreshMetadataButton.disabled = false;
-      }
-    });
-
-    publishButton.addEventListener("click", async () => {
-      saveStatus.textContent = "Publishing…";
-      const response = await fetch(`/api/admin/links/${linkId}/publish`, { method: "POST" });
-      const data = await response.json();
-      saveStatus.textContent = response.ok ? `Published at /${data.link.slug}.` : data.error || "Publish failed.";
-    });
-
-    archiveButton.addEventListener("click", async () => {
-      saveStatus.textContent = "Archiving…";
-      const response = await fetch(`/api/admin/links/${linkId}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload({ status: "archived" }))
-      });
-      const data = await response.json();
-      saveStatus.textContent = response.ok ? "Archived." : data.error || "Archive failed.";
-    });
-
-    deleteButton.addEventListener("click", async () => {
-      const name = value("#linkName") || "this link";
-      const confirmed = prompt(`Delete “${name}”? This removes the link and its analytics. Type DELETE to continue.`);
-      if (confirmed !== "DELETE") return;
-      saveStatus.textContent = "Deleting…";
-      const response = await fetch(`/api/admin/links/${linkId}`, { method: "DELETE" });
-      if (response.ok) {
-        window.location.href = "/admin";
-        return;
-      }
-      const data = await response.json().catch(() => ({}));
-      saveStatus.textContent = data.error || "Delete failed.";
-    });
+  <script>
+    import "../../../../scripts/s2-studio-editor";
   </script>
+</AppLayout>
 
-  <LinkEditorPreviewScript slot="scripts" />
-</LinkEditorLayout>
+<style is:global>
+  body.s2-studio-body .linkbeam-admin {
+    width: 100%;
+    max-width: none;
+  }
+</style>
 
 <style>
-  .track-caption {
+  .s2-studio {
+    display: grid;
+    grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+    min-height: 100dvh;
+    height: 100dvh;
+    width: 100%;
+  }
+
+  .s2-studio__inspector {
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    border-right: 1px solid var(--s2-border-strong);
+    background: var(--s2-bg-canvas);
+  }
+
+  .s2-studio__inspector-inner {
+    display: grid;
+    gap: 0.9rem;
+    align-content: start;
+    height: 100%;
+    overflow-y: auto;
+    padding: 1rem clamp(1rem, 2.2vw, 1.75rem) 2rem;
+    scrollbar-gutter: stable;
+  }
+
+  .s2-draft-banner {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-    flex-wrap: wrap;
-    margin: -0.25rem 0 0;
-    color: var(--muted);
-    font-size: var(--text-xs);
-  }
-
-  .track-caption .mono {
-    font-family: var(--mono);
-    color: var(--foreground);
-  }
-
-  .track-caption .sep {
-    color: var(--faint);
-  }
-
-  .track-caption a {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    color: var(--muted);
-    transition: color var(--transition-fast);
-  }
-
-  .track-caption a:hover {
-    color: var(--foreground);
-  }
-
-  form {
-    display: grid;
-  }
-
-  /* Settings-style block: label/description on the left, controls on the right. */
-  .form-block {
-    display: grid;
-    grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
-    gap: 0.5rem 3rem;
-    padding-block: 1.5rem;
-    border-top: 1px solid var(--border);
-  }
-
-  .form-block:first-of-type {
-    border-top: 0;
-    padding-top: 0.5rem;
-  }
-
-  .block-head .section-title {
-    text-transform: none;
-    letter-spacing: 0;
-    font-size: var(--text-base);
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.65rem 0.85rem;
+    border-radius: 10px;
+    background: var(--s2-accent-soft);
+    border: 1px solid rgba(59, 99, 251, 0.35);
+    font-size: 0.82rem;
     font-weight: 600;
-    color: var(--foreground);
   }
 
-  .block-copy {
-    margin: 0.35rem 0 0;
-    max-width: 34ch;
-    font-size: var(--text-sm);
-    color: var(--muted);
+  .s2-studio-tabbar {
+    display: inline-flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 9999px;
+    background: var(--s2-bg-inset);
+    border: 1px solid var(--s2-border);
+    width: fit-content;
+    max-width: 100%;
+    overflow-x: auto;
   }
 
-  .field-grid {
+  .s2-studio-form,
+  .s2-tab-panel {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
-    gap: 0.85rem 1rem;
-    align-content: start;
+    gap: 0.9rem;
+  }
+
+  .s2-field-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+    gap: 0.85rem;
   }
 
   .metadata-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: end;
-    gap: 0.85rem;
+    gap: 0.75rem;
   }
 
-  .metadata-status {
-    min-height: 1.25rem;
-    margin: 0.45rem 0 0;
-    font-size: var(--text-sm);
+  .status-line {
+    margin: 0.35rem 0 0;
+    font-size: 0.78rem;
+  }
+
+  .mono-chip {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    padding: 0.16rem 0.5rem;
+    border-radius: 9999px;
+    background: var(--s2-bg-layer-2);
+    border: 1px solid var(--s2-border);
+    color: var(--s2-text-secondary);
   }
 
   .slug-field {
     display: grid;
-    grid-template-columns: auto minmax(6rem, 1fr);
+    grid-template-columns: auto minmax(5rem, 1fr);
     align-items: center;
     min-height: 2.25rem;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius);
     background: var(--inset);
     overflow: hidden;
-    transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
-  }
-
-  .slug-field:focus-within {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px var(--accent-soft);
   }
 
   .slug-field span {
     padding-left: 0.65rem;
-    color: var(--faint);
-    font-size: var(--text-sm);
-    white-space: nowrap;
+    color: var(--s2-text-muted);
+    font-size: 0.82rem;
     font-family: var(--mono);
+    white-space: nowrap;
   }
 
   .slug-field input {
-    min-height: 2.25rem;
     border: 0;
     background: transparent;
     padding-left: 0.15rem;
@@ -546,124 +481,283 @@ const identityBadges = [
     box-shadow: none;
   }
 
-  /* Destination editor: one hairline list, brand-tinted marks signal connected stores. */
-  .dest-list {
+  /* Drag-and-Drop DSP List */
+  .studio-dest-list {
     display: grid;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-lg);
-    background: var(--surface);
+    border: 1px solid var(--s2-border-strong);
+    border-radius: 10px;
     overflow: hidden;
+    background: var(--s2-bg-inset);
   }
 
-  .dest-item {
+  .studio-dest-item {
     display: grid;
-    grid-template-columns: auto minmax(6rem, 10rem) minmax(0, 1fr);
+    grid-template-columns: auto auto minmax(5.5rem, 7.8rem) minmax(0, 1fr) auto auto;
     align-items: center;
-    gap: 0.75rem;
-    padding: 0.5rem 0.85rem;
-    border-top: 1px solid var(--border);
+    gap: 0.55rem;
+    padding: 0.45rem 0.65rem;
+    border-top: 1px solid var(--s2-border);
+    background: var(--s2-bg-layer-1);
+    transition: background-color 120ms ease;
   }
 
-  .dest-item:first-child {
+  .studio-dest-item:first-child {
     border-top: 0;
   }
 
-  .dest-item :global(.platform-icon) {
-    opacity: 0.4;
-    transition: opacity var(--transition-fast);
+  .studio-dest-item.is-dragging {
+    opacity: 0.5;
+    background: var(--s2-accent-soft);
   }
 
-  .dest-item.has-value :global(.platform-icon) {
+  .drag-handle {
+    cursor: grab;
+    color: var(--s2-text-muted);
+    font-size: 0.85rem;
+    padding-inline: 0.15rem;
+    user-select: none;
+  }
+
+  .studio-dest-item :global(.platform-icon) {
+    opacity: 0.4;
+  }
+
+  .studio-dest-item.has-value :global(.platform-icon) {
     opacity: 1;
   }
 
   .dest-name {
-    min-width: 0;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--s2-text-secondary);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: var(--muted);
-    font-size: var(--text-sm);
-    font-weight: 500;
   }
 
-  .dest-item.has-value .dest-name {
-    color: var(--foreground);
+  .studio-dest-item.has-value .dest-name {
+    color: var(--s2-text-primary);
   }
 
-  .dest-item input {
+  .studio-dest-item input {
     width: 100%;
-    min-height: 2.1rem;
+    min-height: 2rem;
     border: 1px solid transparent;
-    border-radius: var(--radius-sm);
-    padding: 0.4rem 0.55rem;
-    background: var(--inset);
-    color: var(--foreground);
-    font-size: var(--text-sm);
-    transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+    border-radius: 8px;
+    padding: 0.35rem 0.55rem;
+    background: var(--s2-bg-inset);
+    color: var(--s2-text-primary);
+    font-size: 0.8rem;
   }
 
-  .dest-item input::placeholder {
-    color: var(--faint);
-  }
-
-  .dest-item input:focus {
+  .studio-dest-item input:focus {
     outline: none;
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px var(--accent-soft);
+    border-color: var(--s2-accent);
   }
 
-  .edit-footer {
+  :global(.dest-url-pill) {
+    font-size: 0.68rem;
+    font-weight: 650;
+    padding: 0.1rem 0.45rem;
+    border-radius: 9999px;
+    white-space: nowrap;
+  }
+
+  :global(.dest-url-pill.is-valid) {
+    background: var(--s2-positive-soft);
+    color: var(--s2-positive);
+  }
+
+  :global(.dest-url-pill.is-invalid) {
+    background: var(--s2-negative-soft);
+    color: var(--s2-negative);
+  }
+
+  .dest-arrows {
+    display: inline-flex;
+    gap: 2px;
+  }
+
+  .arrow-btn {
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: 0;
+    border: 1px solid var(--s2-border);
+    border-radius: 6px;
+    background: var(--s2-bg-layer-2);
+    color: var(--s2-text-secondary);
+    font-size: 0.72rem;
+  }
+
+  .arrow-btn:hover {
+    color: var(--s2-text-primary);
+    background: var(--s2-bg-elevated);
+  }
+
+  .s2-audio-box {
+    display: grid;
+    gap: 0.75rem;
+  }
+
+  .s2-swatches-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  :global(.s2-swatch-dot) {
+    width: 1.15rem;
+    height: 1.15rem;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    box-shadow: var(--s2-shadow-sm);
+  }
+
+  .geo-rules-list {
+    display: grid;
+    gap: 0.5rem;
+  }
+
+  :global(.geo-rule-row) {
+    display: grid;
+    grid-template-columns: 4.2rem 9.5rem minmax(0, 1fr) auto;
+    gap: 0.45rem;
+    align-items: center;
+  }
+
+  :global(.geo-rule-row input),
+  :global(.geo-rule-row select) {
+    min-height: 2.1rem;
+    border: 1px solid var(--s2-border-strong);
+    border-radius: 8px;
+    padding: 0.35rem 0.55rem;
+    background: var(--s2-bg-inset);
+    color: var(--s2-text-primary);
+    font-size: 0.8rem;
+  }
+
+  .s2-studio-footer {
+    position: sticky;
+    bottom: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 1rem;
+    gap: 0.75rem;
     flex-wrap: wrap;
-    margin-top: 0.5rem;
-    padding-top: 1.5rem;
-    border-top: 1px solid var(--border);
+    padding: 0.75rem 0.9rem;
+    border-radius: var(--s2-radius-panel);
+    background: color-mix(in srgb, var(--s2-bg-layer-1) 94%, transparent);
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--s2-border-strong);
+    box-shadow: var(--s2-shadow-pop);
   }
 
-  .footer-primary {
+  /* Right Preview Stage */
+  .s2-studio__stage {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    min-height: 0;
+    background: var(--s2-bg-inset);
+  }
+
+  .s2-stage-bar {
     display: flex;
     align-items: center;
-    gap: 0.85rem;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    padding: 0.65rem 1rem;
+    border-bottom: 1px solid var(--s2-border);
+    background: var(--s2-bg-layer-1);
   }
 
-  .save-status {
-    font-size: var(--text-sm);
+  .s2-stage-right {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    flex-wrap: wrap;
   }
 
-  @media (max-width: 760px) {
-    .form-block {
+  .s2-stage-canvas {
+    display: grid;
+    place-items: center;
+    padding: 1.15rem;
+    overflow: auto;
+    min-height: 0;
+  }
+
+  .s2-device-bezel {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    width: 375px;
+    height: min(690px, calc(100dvh - 6.5rem));
+    max-width: 100%;
+    border-radius: 28px;
+    border: 2px solid var(--s2-border-strong);
+    background: #101010;
+    overflow: hidden;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    transition: width 200ms var(--s2-ease), border-radius 200ms var(--s2-ease);
+  }
+
+  .s2-device-bezel[data-device="ios"] {
+    width: 390px;
+  }
+
+  .s2-device-bezel[data-device="android"] {
+    width: 360px;
+    border-radius: 22px;
+  }
+
+  .s2-device-bezel[data-device="desktop"] {
+    width: 100%;
+    height: 100%;
+    border-radius: 12px;
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .s2-ig-chrome {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.45rem 0.9rem;
+    background: #181818;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    color: #e5e5e5;
+    font-size: 0.72rem;
+  }
+
+  .s2-device-bezel:not([data-device="ig"]) .s2-ig-chrome {
+    display: none;
+  }
+
+  .s2-device-bezel iframe {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    display: block;
+    background: #101010;
+  }
+
+  @media (max-width: 1080px) {
+    .s2-studio {
       grid-template-columns: 1fr;
-      gap: 0.75rem;
-      padding-block: 1.25rem;
+      height: auto;
     }
 
-    .metadata-row {
-      grid-template-columns: 1fr;
-      align-items: stretch;
+    .s2-studio__inspector {
+      border-right: 0;
+      border-bottom: 1px solid var(--s2-border-strong);
+      overflow: visible;
     }
 
-    .dest-item {
-      grid-template-columns: auto minmax(0, 1fr);
-      grid-template-areas:
-        "icon name"
-        "input input";
-      row-gap: 0.5rem;
+    .s2-studio__inspector-inner {
+      height: auto;
+      overflow: visible;
     }
 
-    .dest-item :global(.platform-icon) {
-      grid-area: icon;
-    }
-
-    .dest-name {
-      grid-area: name;
-    }
-
-    .dest-item input {
-      grid-area: input;
+    .s2-device-bezel {
+      height: 620px;
     }
   }
 </style>

@@ -1,313 +1,670 @@
 ---
-import LinkEditorLayout from "@components/LinkEditorLayout.astro";
-import LinkEditorPreviewScript from "@components/LinkEditorPreviewScript.astro";
+import AppLayout from "@layouts/AppLayout.astro";
+import Button from "@components/Button.astro";
+import Field from "@components/Field.astro";
+import Icon from "@components/Icon.astro";
 import PageStyleFields from "@components/PageStyleFields.astro";
 import PlatformIcon from "@components/PlatformIcon.astro";
-import { getRuntimeEnv, requireAdmin } from "@lib/runtime";
+import { getRuntimeEnv, publicBaseUrl, requireAdmin } from "@lib/runtime";
 import { DEFAULT_BUTTON_STYLE, DEFAULT_PAGE_BACKGROUND_STYLE } from "@lib/page-style";
 import { platformLabels, type Platform } from "@lib/types";
 
 const env = getRuntimeEnv(Astro);
 const blocked = await requireAdmin(Astro.request, env);
 if (blocked) return blocked;
+
+const baseUrl = publicBaseUrl(env, Astro.request).replace(/\/$/, "");
+const platforms = Object.entries(platformLabels) as Array<[Platform, string]>;
 ---
 
-<LinkEditorLayout title="New link" backHref="/admin" backLabel="All links">
-  <section class="admin-panel">
-    <div class="field">
-      <label for="importInput">Paste any streaming link or ISRC</label>
-      <input id="importInput" name="importInput" placeholder="Spotify, Apple, YouTube, Deezer… or an ISRC" />
-    </div>
-    <div class="import-preview">
-      <img id="artworkPreview" alt="" hidden />
-      <div class="manual-grid">
-        <div class="field">
-          <label for="isrc">ISRC</label>
-          <input id="isrc" name="isrc" placeholder="e.g. QZPEW2583956" />
+<AppLayout title="New link" fullWidth bodyClass="s2-studio-body">
+  <main
+    class="s2-studio"
+    data-s2-studio
+    data-studio-mode="create"
+    data-import-endpoint="/api/admin/import-track"
+  >
+    <div class="s2-studio__inspector">
+      <div class="s2-studio__inspector-inner">
+        <header class="s2-topbar" style="padding-top:0">
+          <div class="s2-brand-group">
+            <a class="s2-back-pill" href="/admin">
+              <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l-6 6 6 6" /></svg>
+              Catalog
+            </a>
+            <div class="s2-title-stack">
+              <h1>New Smartlink</h1>
+              <p>Import a track URL or ISRC, customize look & audio, and publish.</p>
+            </div>
+          </div>
+
+          <div class="s2-actions">
+            <button class="s2-theme-btn" type="button" data-s2-theme-toggle aria-label="Toggle theme" title="Toggle theme">
+              <svg class="icon-moon" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16.5 12.2A7 7 0 0 1 7.8 3.5a7 7 0 1 0 8.7 8.7z" /></svg>
+              <svg class="icon-sun" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="3.5" /><path d="M10 2.5v1.8M10 15.7v1.8M2.5 10h1.8M15.7 10h1.8M4.7 4.7l1.3 1.3M14 14l1.3 1.3M15.3 4.7L14 6M6 14l-1.3 1.3" /></svg>
+            </button>
+          </div>
+        </header>
+
+        <div class="s2-draft-banner" id="studioDraftBanner" hidden>
+          <span>Unsaved local draft found.</span>
+          <div class="s2-actions">
+            <Button variant="accent" size="sm" type="button" data-restore-draft>Restore</Button>
+            <Button variant="ghost" size="sm" type="button" data-discard-draft>Discard</Button>
+          </div>
         </div>
-        <div class="field">
-          <label for="title">Title</label>
-          <input id="title" name="title" />
+
+        <div class="s2-studio-tabbar" role="tablist" aria-label="Studio editor sections">
+          <button type="button" role="tab" class="s2-seg-btn is-active" data-studio-tab="release" aria-selected="true">Release & DSPs</button>
+          <button type="button" role="tab" class="s2-seg-btn" data-studio-tab="design" aria-selected="false">Design & Motion</button>
+          <button type="button" role="tab" class="s2-seg-btn" data-studio-tab="audio" aria-selected="false">Audio & Pre-Save</button>
+          <button type="button" role="tab" class="s2-seg-btn" data-studio-tab="tracking" aria-selected="false">Tracking & Routing</button>
         </div>
-        <div class="field">
-          <label for="artistName">Artist(s)</label>
-          <input id="artistName" name="artistName" placeholder="Artist One, Artist Two" />
-        </div>
-        <div class="field">
-          <label for="releaseAt">Release date</label>
-          <input id="releaseAt" name="releaseAt" type="datetime-local" />
-        </div>
+
+        <form id="linkForm" class="s2-studio-form">
+          <input type="hidden" name="trackId" id="trackId" />
+          <input type="hidden" name="trackPalette" id="trackPalette" />
+          <input type="hidden" name="artworkUrl" id="artworkUrl" />
+          <input type="hidden" name="geoRoutingJson" id="geoRoutingJson" />
+
+          <!-- TAB 1: RELEASE & DSPs -->
+          <div class="s2-tab-panel" data-studio-panel="release">
+            <section class="s2-card">
+              <div class="s2-card-head">
+                <div>
+                  <h2>Import Track</h2>
+                  <p class="s2-card-sub">Paste any Spotify, Apple Music, YouTube, Deezer URL, or ISRC to auto-fill stores and artwork.</p>
+                </div>
+              </div>
+              <div class="metadata-row">
+                <Field label="Streaming URL or ISRC" for="importInput">
+                  <input id="importInput" name="importInput" placeholder="https://open.spotify.com/track/... or QZPEW2583956" />
+                </Field>
+                <Button variant="accent" id="importButton" type="button">Import metadata</Button>
+              </div>
+              <p class="muted status-line" id="importStatus" aria-live="polite"></p>
+
+              <div class="import-meta-row">
+                <img id="artworkPreview" class="import-thumb" alt="" hidden />
+                <div class="s2-field-grid">
+                  <Field label="Title" for="title"><input id="title" name="title" placeholder="Track title" /></Field>
+                  <Field label="Artist(s)" for="artistName"><input id="artistName" name="artistName" placeholder="Artist One, Artist Two" /></Field>
+                  <Field label="ISRC" for="isrc"><input id="isrc" name="isrc" placeholder="QZPEW2583956" /></Field>
+                  <Field label="Release date" for="releaseAt"><input id="releaseAt" name="releaseAt" type="datetime-local" /></Field>
+                </div>
+              </div>
+            </section>
+
+            <section class="s2-card">
+              <div class="s2-card-head">
+                <div>
+                  <h2>Public Smartlink</h2>
+                  <p class="s2-card-sub" id="modeHint">Choose your campaign name, share slug, and launch mode.</p>
+                </div>
+              </div>
+              <div class="s2-field-grid">
+                <Field label="Campaign name" for="linkName">
+                  <input id="linkName" name="linkName" required placeholder="Late Night Single" />
+                </Field>
+                <Field label="Share URL" for="slug">
+                  <div class="slug-field">
+                    <span>{baseUrl}/</span>
+                    <input id="slug" name="slug" required placeholder="late-night" />
+                  </div>
+                </Field>
+                <Field label="Mode" for="mode">
+                  <select id="mode" name="mode">
+                    <option value="live">Live now</option>
+                    <option value="presave">Pre-release until launch</option>
+                  </select>
+                </Field>
+              </div>
+            </section>
+
+            <section class="s2-card">
+              <div class="s2-card-head">
+                <div>
+                  <h2>DSP Destinations</h2>
+                  <p class="s2-card-sub">Drag handles or use arrows to reorder priority. Paste any link to auto-import.</p>
+                </div>
+              </div>
+              <div class="studio-dest-list" id="studioDestList">
+                {platforms.map(([platform, label]) => (
+                  <div class="studio-dest-item" draggable="true" data-platform={platform}>
+                    <span class="drag-handle" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
+                    <PlatformIcon platform={platform} size={20} tint />
+                    <span class="dest-name">{label}</span>
+                    <input id={`dest-${platform}`} name={`destinations.${platform}`} placeholder={`Paste ${label} URL`} />
+                    <span class="dest-url-pill" data-url-status></span>
+                    <div class="dest-arrows">
+                      <button type="button" class="arrow-btn" data-move-up aria-label={`Move ${label} up`}>↑</button>
+                      <button type="button" class="arrow-btn" data-move-down aria-label={`Move ${label} down`}>↓</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </div>
+
+          <!-- TAB 2: DESIGN & MOTION -->
+          <div class="s2-tab-panel" data-studio-panel="design" hidden>
+            <section class="s2-card">
+              <div class="s2-card-head">
+                <div>
+                  <h2>Extracted Artwork Palette</h2>
+                  <p class="s2-card-sub">Auto-generated once a track is imported.</p>
+                </div>
+                <div class="s2-swatches-row" id="studioPaletteSwatches"></div>
+              </div>
+            </section>
+            <section class="s2-card">
+              <PageStyleFields
+                backgroundStyle={DEFAULT_PAGE_BACKGROUND_STYLE}
+                buttonStyle={DEFAULT_BUTTON_STYLE}
+                paletteJson={null}
+              />
+            </section>
+          </div>
+
+          <!-- TAB 3: AUDIO & PRE-SAVE -->
+          <div class="s2-tab-panel" data-studio-panel="audio" hidden>
+            <section class="s2-card">
+              <div class="s2-card-head">
+                <div>
+                  <h2>30-Second Audio Preview Hook</h2>
+                  <p class="s2-card-sub">Optional audio snippet playable right on the smartlink card.</p>
+                </div>
+              </div>
+              <div class="s2-audio-box">
+                <Field label="Preview Audio URL (MP3 / M4A)" for="previewAudioUrl">
+                  <input id="previewAudioUrl" name="previewAudioUrl" placeholder="https://cdn.example.com/preview-hook.mp3" />
+                </Field>
+                <div class="s2-actions">
+                  <Button variant="secondary" size="sm" type="button" id="studioAudioTestBtn">Test 30s Preview</Button>
+                  <span class="muted" id="studioAudioStatus" style="font-size:0.8rem"></span>
+                </div>
+                <audio id="studioAudioPlayer" preload="none"></audio>
+              </div>
+            </section>
+
+            <section class="s2-card">
+              <div class="s2-card-head">
+                <div>
+                  <h2>Native Spotify OAuth Pre-Save</h2>
+                  <p class="s2-card-sub">Collect one-tap Spotify OAuth authorizations for release-day auto-save.</p>
+                </div>
+                <label class="s2-switch">
+                  <input type="checkbox" id="oauthPresaveEnabled" name="oauthPresaveEnabled" />
+                  <span style="font-size:0.82rem;font-weight:600">Enable OAuth Pre-Save</span>
+                </label>
+              </div>
+              <div class="metadata-row">
+                <Field label="Spotify Track URI" for="spotifyTrackUri">
+                  <input id="spotifyTrackUri" name="spotifyTrackUri" placeholder="spotify:track:..." />
+                </Field>
+                <Button variant="secondary" size="sm" type="button" id="studioExtractSpotifyUri">Extract from Spotify URL</Button>
+              </div>
+            </section>
+          </div>
+
+          <!-- TAB 4: TRACKING & ROUTING -->
+          <div class="s2-tab-panel" data-studio-panel="tracking" hidden>
+            <section class="s2-card">
+              <div class="s2-card-head">
+                <div>
+                  <h2>Conversion Events & Spotify Handoff</h2>
+                  <p class="s2-card-sub">Configure click conversion events and Spotify app-first behavior.</p>
+                </div>
+              </div>
+              <div class="s2-field-grid">
+                <Field label="Spotify open mode" for="spotifyOpenBehavior">
+                  <select id="spotifyOpenBehavior" name="spotifyOpenBehavior">
+                    <option value="web">Web link</option>
+                    <option value="playlist_context">Web link with playlist context</option>
+                    <option value="app_first">Try Spotify app, fallback to web</option>
+                  </select>
+                </Field>
+                <Field label="Playlist context URL" for="spotifyContextUrl">
+                  <input id="spotifyContextUrl" name="spotifyContextUrl" placeholder="https://open.spotify.com/playlist/..." />
+                </Field>
+                <Field label="Click conversion event" for="clickEventName">
+                  <select id="clickEventName" name="clickEventName">
+                    <option value="ViewContent">ViewContent</option>
+                    <option value="Lead">Lead</option>
+                    <option value="Stream_Click">Stream_Click</option>
+                  </select>
+                </Field>
+                <Field label="Parallel learning event" for="learningClickEventName">
+                  <select id="learningClickEventName" name="learningClickEventName">
+                    <option value="">None</option>
+                    <option value="ViewContent">ViewContent</option>
+                    <option value="Lead">Lead</option>
+                    <option value="Stream_Click">Stream_Click</option>
+                  </select>
+                </Field>
+              </div>
+            </section>
+
+            <section class="s2-card">
+              <div class="s2-card-head">
+                <div>
+                  <h2>Geo-Routing Rules</h2>
+                  <p class="s2-card-sub">Prioritize a regional DSP or custom URL per country (ISO2).</p>
+                </div>
+                <Button variant="secondary" size="sm" type="button" id="studioAddGeoRule"><Icon name="plus" /> Add rule</Button>
+              </div>
+              <div class="geo-rules-list" id="studioGeoRulesList"></div>
+            </section>
+          </div>
+
+          <div class="s2-studio-footer">
+            <div class="s2-actions">
+              <Button variant="accent" type="submit">Create link</Button>
+              <span class="badge default" id="studioDirtyBadge">Draft</span>
+              <span class="muted status-line" id="saveStatus" aria-live="polite">⌘S to create</span>
+            </div>
+          </div>
+        </form>
       </div>
     </div>
-    <div class="import-actions">
-      <button class="button secondary" id="importButton" type="button">Import metadata</button>
-      <p class="muted status" id="importStatus" aria-live="polite"></p>
-    </div>
-  </section>
 
-  <form class="admin-panel" id="linkForm">
-    <input type="hidden" name="trackId" id="trackId" />
-    <input type="hidden" name="trackPalette" id="trackPalette" />
-    <input type="hidden" name="artworkUrl" id="artworkUrl" />
-    <div class="form-grid">
-      <div class="field">
-        <label for="linkName">Link name</label>
-        <input id="linkName" name="linkName" required placeholder="Late Night Campaign" />
-      </div>
-      <div class="field">
-        <label for="slug">Slug</label>
-        <input id="slug" name="slug" required placeholder="late-night" />
-      </div>
-      <div class="field">
-        <label for="mode">Mode</label>
-        <select id="mode" name="mode">
-          <option value="live">Live</option>
-          <option value="presave">Pre-release</option>
-        </select>
-      </div>
-    </div>
-
-    <div class="dest-head">
-      <h2 class="section-title">Destinations</h2>
-    </div>
-    <div class="dest-grid">
-      {(Object.entries(platformLabels) as Array<[Platform, string]>).map(([platform, label]) => (
-        <div class="field dest-field">
-          <label for={`dest-${platform}`}><PlatformIcon platform={platform} size={16} tint />{label}</label>
-          <input id={`dest-${platform}`} name={`destinations.${platform}`} placeholder="https://…" />
+    <aside class="s2-studio__stage" aria-label="Live device preview">
+      <div class="s2-stage-bar">
+        <div class="s2-segmented" id="studioDeviceGroup" role="group" aria-label="Preview device">
+          <button type="button" class="s2-seg-btn is-active" data-device="ig" aria-pressed="true">IG WebView</button>
+          <button type="button" class="s2-seg-btn" data-device="ios" aria-pressed="false">iOS Safari</button>
+          <button type="button" class="s2-seg-btn" data-device="android" aria-pressed="false">Android</button>
+          <button type="button" class="s2-seg-btn" data-device="desktop" aria-pressed="false">Desktop</button>
         </div>
-      ))}
-    </div>
+        <div class="s2-stage-right">
+          <div class="s2-segmented" id="studioPreviewModeGroup" role="group" aria-label="Preview release state">
+            <button type="button" class="s2-seg-btn is-active" data-preview-mode="auto" aria-pressed="true">Auto</button>
+            <button type="button" class="s2-seg-btn" data-preview-mode="live" aria-pressed="false">Live</button>
+            <button type="button" class="s2-seg-btn" data-preview-mode="presave" aria-pressed="false">Pre-release</button>
+          </div>
+          <div class="s2-swatches-row" id="studioStageSwatches" aria-hidden="true"></div>
+          <span class="badge informative" id="studioPreviewStatus">Live</span>
+        </div>
+      </div>
 
-    <PageStyleFields
-      backgroundStyle={DEFAULT_PAGE_BACKGROUND_STYLE}
-      buttonStyle={DEFAULT_BUTTON_STYLE}
-      paletteJson={null}
-    />
+      <div class="s2-stage-canvas">
+        <div class="s2-device-bezel" id="studioPreviewBezel" data-device="ig">
+          <div class="s2-ig-chrome" aria-hidden="true">
+            <span>×</span>
+            <strong>{baseUrl.replace(/^https?:\/\//, "")}/preview</strong>
+            <span>•••</span>
+          </div>
+          <iframe
+            id="linkPreviewFrame"
+            title="Fan smartlink preview"
+            loading="lazy"
+            sandbox="allow-scripts allow-same-origin"
+          ></iframe>
+        </div>
+      </div>
+    </aside>
+  </main>
 
-    <div class="actions">
-      <button class="button accent" type="submit">Create link</button>
-      <p class="muted status" id="saveStatus" aria-live="polite"></p>
-    </div>
-  </form>
+  <script>
+    import "../../../scripts/s2-studio-editor";
+  </script>
+</AppLayout>
 
-  <LinkEditorPreviewScript slot="scripts" />
-</LinkEditorLayout>
-
-<script is:inline>
-  const importInput = document.querySelector("#importInput");
-  const importButton = document.querySelector("#importButton");
-  const importStatus = document.querySelector("#importStatus");
-  const saveStatus = document.querySelector("#saveStatus");
-  const artworkPreview = document.querySelector("#artworkPreview");
-  const form = document.querySelector("#linkForm");
-
-  function value(id) {
-    return document.querySelector(id).value.trim();
+<style is:global>
+  body.s2-studio-body .linkbeam-admin {
+    width: 100%;
+    max-width: none;
   }
-
-  function setValue(id, next) {
-    const input = document.querySelector(id);
-    if (input && next) input.value = next;
-  }
-
-  function slugify(input) {
-    return input.toLowerCase().replace(/['"]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 72);
-  }
-
-  function artistNames() {
-    return value("#artistName").split(/\s*,\s*/).map((name) => name.trim()).filter(Boolean);
-  }
-
-  function toDatetimeLocal(iso) {
-    if (!iso) return "";
-    const date = new Date(iso);
-    if (Number.isNaN(date.getTime())) return iso.length >= 10 ? `${iso.slice(0, 10)}T00:00` : "";
-    const pad = (n) => String(n).padStart(2, "0");
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-  }
-
-  function fromDatetimeLocal(value) {
-    if (!value) return undefined;
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? value : date.toISOString();
-  }
-
-  function showArtwork(url) {
-    if (!url) {
-      artworkPreview.hidden = true;
-      artworkPreview.removeAttribute("src");
-      return;
-    }
-    artworkPreview.src = url;
-    artworkPreview.hidden = false;
-  }
-
-  function fillIfEmpty(id, next) {
-    const input = document.querySelector(id);
-    if (input && next && !input.value.trim()) input.value = next;
-  }
-
-  function syncPreviewMeta(imported) {
-    if (imported.artworkUrl) setValue("#artworkUrl", imported.artworkUrl);
-    if (imported.palette) {
-      setValue("#trackPalette", typeof imported.palette === "string" ? imported.palette : JSON.stringify(imported.palette));
-    }
-    window.updateLinkEditorPreview?.({
-      artworkUrl: imported.artworkUrl,
-      palette: imported.palette ? (typeof imported.palette === "string" ? imported.palette : JSON.stringify(imported.palette)) : undefined
-    });
-  }
-
-  async function runImport(sourceOverride) {
-    const source = (sourceOverride ?? importInput.value ?? "").trim();
-    if (!source) {
-      importStatus.textContent = "Paste a link or ISRC first.";
-      return null;
-    }
-    importStatus.textContent = "Fetching metadata…";
-    const body = {
-      importInput: source,
-      trackId: value("#trackId") || undefined,
-      isrc: value("#isrc") || undefined,
-      title: value("#title") || undefined,
-      artistName: value("#artistName") || undefined,
-      artistNames: artistNames(),
-      releaseAt: fromDatetimeLocal(value("#releaseAt"))
-    };
-    const response = await fetch("/api/admin/import-track", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body)
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      importStatus.textContent = data.error || "Could not read that link.";
-      return null;
-    }
-    const imported = data.imported || {};
-    setValue("#isrc", imported.isrc);
-    setValue("#title", imported.title);
-    setValue("#artistName", (imported.artistNames || []).join(", ") || imported.artistName);
-    setValue("#releaseAt", toDatetimeLocal(imported.releaseAt));
-    showArtwork(imported.artworkUrl);
-    syncPreviewMeta(imported);
-    if (data.track) document.querySelector("#trackId").value = data.track.id;
-    if (imported.title) fillIfEmpty("#linkName", imported.title);
-    if (imported.title) fillIfEmpty("#slug", slugify(imported.title));
-    for (const [platform, url] of Object.entries(imported.destinations || {})) {
-      fillIfEmpty(`#dest-${platform}`, url);
-    }
-    importStatus.textContent = imported.title
-      ? `Found ${imported.title}${imported.artistName ? ` — ${imported.artistName}` : ""}.`
-      : "Fetched. Add a title and artist to save.";
-    return data;
-  }
-
-  importButton.addEventListener("click", () => runImport());
-
-  let autoImporting = false;
-  async function autoImportFrom(input) {
-    const url = input.value.trim();
-    if (autoImporting || !/^https?:\/\//i.test(url)) return;
-    if (value("#title") && value("#trackId")) return;
-    autoImporting = true;
-    await runImport(url);
-    autoImporting = false;
-  }
-  for (const input of form.querySelectorAll("[name^='destinations.']")) {
-    input.addEventListener("paste", () => setTimeout(() => autoImportFrom(input), 0));
-    input.addEventListener("change", () => autoImportFrom(input));
-  }
-
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    saveStatus.textContent = "Saving...";
-    let trackId = value("#trackId");
-    if (!trackId) {
-      saveStatus.textContent = "Creating track...";
-      const importData = await runImport();
-      if (!importData?.track) {
-        saveStatus.textContent = "Add a title and artist before creating the link.";
-        return;
-      }
-      trackId = importData.track.id;
-      document.querySelector("#trackId").value = trackId;
-    }
-
-    const destinations = {};
-    for (const input of form.querySelectorAll("[name^='destinations.']")) {
-      destinations[input.name.replace("destinations.", "")] = input.value.trim();
-    }
-    const body = {
-      trackId,
-      linkName: value("#linkName"),
-      slug: value("#slug"),
-      mode: value("#mode"),
-      pageBackgroundStyle: form.querySelector("input[name='pageBackgroundStyle']:checked")?.value || "blur",
-      buttonStyle: form.querySelector("input[name='buttonStyle']:checked")?.value || "monochrome",
-      pageStyleOptions: typeof window.collectPageStyleOptions === "function"
-        ? window.collectPageStyleOptions()
-        : undefined,
-      destinations,
-      releaseAt: fromDatetimeLocal(value("#releaseAt"))
-    };
-    const response = await fetch("/api/admin/links", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body)
-    });
-    const data = await response.json();
-    if (!response.ok) {
-      saveStatus.textContent = data.error || "Save failed.";
-      return;
-    }
-    window.location.href = `/admin/links/${data.link.id}`;
-  });
-</script>
+</style>
 
 <style>
-  .import-preview {
+  .s2-back-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.35rem 0.72rem 0.35rem 0.45rem;
+    border-radius: 9999px;
+    border: 1px solid var(--s2-border-strong);
+    background: var(--s2-bg-layer-2);
+    color: var(--s2-text-secondary);
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+
+  .s2-studio {
     display: grid;
-    gap: 1rem;
+    grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+    min-height: 100dvh;
+    height: 100dvh;
+    width: 100%;
   }
 
-  #artworkPreview {
-    width: 6rem;
-    height: 6rem;
-    object-fit: cover;
-    border-radius: var(--radius);
-    border: 1px solid var(--border-strong);
+  .s2-studio__inspector {
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    border-right: 1px solid var(--s2-border-strong);
+    background: var(--s2-bg-canvas);
   }
 
-  .manual-grid,
-  .form-grid,
-  .dest-grid {
+  .s2-studio__inspector-inner {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
-    gap: 0.85rem 1rem;
+    gap: 0.9rem;
+    align-content: start;
+    height: 100%;
+    overflow-y: auto;
+    padding: 1rem clamp(1rem, 2.2vw, 1.75rem) 2rem;
+    scrollbar-gutter: stable;
   }
 
-  .dest-field label {
+  .s2-draft-banner {
     display: flex;
     align-items: center;
-    gap: 0.4rem;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.65rem 0.85rem;
+    border-radius: 10px;
+    background: var(--s2-accent-soft);
+    border: 1px solid rgba(59, 99, 251, 0.35);
+    font-size: 0.82rem;
+    font-weight: 600;
   }
 
-  .import-actions,
-  .actions {
-    display: flex;
-    align-items: center;
+  .s2-studio-tabbar {
+    display: inline-flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 9999px;
+    background: var(--s2-bg-inset);
+    border: 1px solid var(--s2-border);
+    width: fit-content;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .s2-studio-form,
+  .s2-tab-panel {
+    display: grid;
+    gap: 0.9rem;
+  }
+
+  .s2-field-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
     gap: 0.85rem;
+    flex: 1;
+  }
+
+  .metadata-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 0.75rem;
+  }
+
+  .import-meta-row {
+    display: flex;
+    gap: 0.9rem;
+    align-items: flex-start;
+    margin-top: 0.75rem;
+  }
+
+  .import-thumb {
+    width: 5.25rem;
+    height: 5.25rem;
+    object-fit: cover;
+    border-radius: 10px;
+    border: 1px solid var(--s2-border-strong);
+    flex-shrink: 0;
+  }
+
+  .status-line {
+    margin: 0.35rem 0 0;
+    font-size: 0.78rem;
+  }
+
+  .slug-field {
+    display: grid;
+    grid-template-columns: auto minmax(5rem, 1fr);
+    align-items: center;
+    min-height: 2.25rem;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--inset);
+    overflow: hidden;
+  }
+
+  .slug-field span {
+    padding-left: 0.65rem;
+    color: var(--s2-text-muted);
+    font-size: 0.82rem;
+    font-family: var(--mono);
+    white-space: nowrap;
+  }
+
+  .slug-field input {
+    border: 0;
+    background: transparent;
+    padding-left: 0.15rem;
+    font-family: var(--mono);
+  }
+
+  .slug-field input:focus {
+    outline: none;
+    box-shadow: none;
+  }
+
+  .studio-dest-list {
+    display: grid;
+    border: 1px solid var(--s2-border-strong);
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--s2-bg-inset);
+  }
+
+  .studio-dest-item {
+    display: grid;
+    grid-template-columns: auto auto minmax(5.5rem, 7.8rem) minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.45rem 0.65rem;
+    border-top: 1px solid var(--s2-border);
+    background: var(--s2-bg-layer-1);
+  }
+
+  .studio-dest-item:first-child {
+    border-top: 0;
+  }
+
+  .drag-handle {
+    cursor: grab;
+    color: var(--s2-text-muted);
+    font-size: 0.85rem;
+    user-select: none;
+  }
+
+  .studio-dest-item :global(.platform-icon) {
+    opacity: 0.4;
+  }
+
+  .studio-dest-item.has-value :global(.platform-icon) {
+    opacity: 1;
+  }
+
+  .dest-name {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--s2-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .studio-dest-item input {
+    width: 100%;
+    min-height: 2rem;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 0.35rem 0.55rem;
+    background: var(--s2-bg-inset);
+    color: var(--s2-text-primary);
+    font-size: 0.8rem;
+  }
+
+  :global(.dest-url-pill) {
+    font-size: 0.68rem;
+    font-weight: 650;
+    padding: 0.1rem 0.45rem;
+    border-radius: 9999px;
+  }
+
+  :global(.dest-url-pill.is-valid) {
+    background: var(--s2-positive-soft);
+    color: var(--s2-positive);
+  }
+
+  :global(.dest-url-pill.is-invalid) {
+    background: var(--s2-negative-soft);
+    color: var(--s2-negative);
+  }
+
+  .dest-arrows {
+    display: inline-flex;
+    gap: 2px;
+  }
+
+  .arrow-btn {
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: 0;
+    border: 1px solid var(--s2-border);
+    border-radius: 6px;
+    background: var(--s2-bg-layer-2);
+    color: var(--s2-text-secondary);
+    font-size: 0.72rem;
+  }
+
+  .s2-audio-box,
+  .geo-rules-list {
+    display: grid;
+    gap: 0.65rem;
+  }
+
+  .s2-swatches-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  :global(.s2-swatch-dot) {
+    width: 1.15rem;
+    height: 1.15rem;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+  }
+
+  :global(.geo-rule-row) {
+    display: grid;
+    grid-template-columns: 4.2rem 9.5rem minmax(0, 1fr) auto;
+    gap: 0.45rem;
+    align-items: center;
+  }
+
+  :global(.geo-rule-row input),
+  :global(.geo-rule-row select) {
+    min-height: 2.1rem;
+    border: 1px solid var(--s2-border-strong);
+    border-radius: 8px;
+    padding: 0.35rem 0.55rem;
+    background: var(--s2-bg-inset);
+    color: var(--s2-text-primary);
+    font-size: 0.8rem;
+  }
+
+  .s2-studio-footer {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.75rem 0.9rem;
+    border-radius: var(--s2-radius-panel);
+    background: color-mix(in srgb, var(--s2-bg-layer-1) 94%, transparent);
+    backdrop-filter: blur(8px);
+    border: 1px solid var(--s2-border-strong);
+    box-shadow: var(--s2-shadow-pop);
+  }
+
+  .s2-studio__stage {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    min-height: 0;
+    background: var(--s2-bg-inset);
+  }
+
+  .s2-stage-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    padding: 0.65rem 1rem;
+    border-bottom: 1px solid var(--s2-border);
+    background: var(--s2-bg-layer-1);
+  }
+
+  .s2-stage-right {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
     flex-wrap: wrap;
   }
 
-  .dest-head {
-    margin-top: 0.25rem;
+  .s2-stage-canvas {
+    display: grid;
+    place-items: center;
+    padding: 1.15rem;
+    overflow: auto;
+    min-height: 0;
   }
 
-  .status {
-    margin: 0;
-    font-size: var(--text-sm);
+  .s2-device-bezel {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    width: 375px;
+    height: min(690px, calc(100dvh - 6.5rem));
+    max-width: 100%;
+    border-radius: 28px;
+    border: 2px solid var(--s2-border-strong);
+    background: #101010;
+    overflow: hidden;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    transition: width 200ms var(--s2-ease), border-radius 200ms var(--s2-ease);
+  }
+
+  .s2-device-bezel[data-device="ios"] { width: 390px; }
+  .s2-device-bezel[data-device="android"] { width: 360px; border-radius: 22px; }
+  .s2-device-bezel[data-device="desktop"] { width: 100%; height: 100%; border-radius: 12px; grid-template-rows: minmax(0, 1fr); }
+
+  .s2-ig-chrome {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.45rem 0.9rem;
+    background: #181818;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    color: #e5e5e5;
+    font-size: 0.72rem;
+  }
+
+  .s2-device-bezel:not([data-device="ig"]) .s2-ig-chrome { display: none; }
+  .s2-device-bezel iframe { width: 100%; height: 100%; border: 0; display: block; background: #101010; }
+
+  @media (max-width: 1080px) {
+    .s2-studio { grid-template-columns: 1fr; height: auto; }
+    .s2-studio__inspector { border-right: 0; border-bottom: 1px solid var(--s2-border-strong); overflow: visible; }
+    .s2-studio__inspector-inner { height: auto; overflow: visible; }
+    .s2-device-bezel { height: 620px; }
   }
 </style>
