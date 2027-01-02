@@ -1,4 +1,13 @@
-import { S2GeoExplorerController, formatCountryName, type GeoExplorerPayload } from "./s2-geo-map";
+import { createGeoExplorer, formatCountryName, type GeoExplorerPayload } from "./s2-geo-map";
+import {
+  S2AttributionFlowController,
+  S2TaperedFunnelController,
+  type AttributionSankeyData,
+  type ConversionFunnelData,
+  type FunnelGroupBy,
+  type MetaTotalsData,
+  type SourceFunnelRow
+} from "./s2-funnel-viz";
 
 interface BootstrapData {
   linkId: string;
@@ -37,6 +46,8 @@ interface DashboardFilters {
   platform: string;
   campaign: string;
   quality: string;
+  source: string;
+  funnelGroup: FunnelGroupBy;
 }
 
 const DSP_COLORS: Record<string, string> = {
@@ -337,7 +348,9 @@ function initDashboard() {
     city: "",
     platform: "",
     campaign: "",
-    quality: ""
+    quality: "",
+    source: "",
+    funnelGroup: "source"
   };
 
   let fetchSeq = 0;
@@ -347,9 +360,32 @@ function initDashboard() {
   const deltaEl = document.querySelector<HTMLElement>("#s2ChartDelta");
   const chart = canvasEl && tooltipEl ? new S2TimeseriesCanvas(canvasEl, tooltipEl, deltaEl) : null;
 
+  const funnelRoot = document.querySelector<HTMLElement>("#s2FunnelSection");
+  const taperedFunnel = funnelRoot ? new S2TaperedFunnelController(funnelRoot) : null;
+
+  const attributionFlowRoot = document.querySelector<HTMLElement>("#s2AttributionFlow");
+  const attributionFlow = attributionFlowRoot
+    ? new S2AttributionFlowController(attributionFlowRoot, {
+        onCrossFilter: (filterKey, filterValue) => {
+          if (filterKey === "country") {
+            const next = filters.country === filterValue ? "" : filterValue;
+            filters.country = next;
+            filters.city = "";
+          } else {
+            filters[filterKey] = filters[filterKey] === filterValue ? "" : filterValue;
+          }
+          void refreshAll();
+        },
+        onFunnelGroupChange: (group) => {
+          filters.funnelGroup = group;
+          void refreshAll();
+        }
+      })
+    : null;
+
   const geoRoot = document.querySelector<HTMLElement>("#s2GeoExplorer");
   const geoExplorer = geoRoot
-    ? new S2GeoExplorerController(geoRoot, {
+    ? createGeoExplorer(geoRoot, {
         onSelectCountry: (country) => {
           filters.country = country;
           filters.city = "";
@@ -372,9 +408,9 @@ function initDashboard() {
   if (chart) chart.setData(boot.initialTimeseries, false);
   renderHeatmap(boot.initialHeatmap);
 
-  // Rail section switching
+  // Rail section switching (supports shared panels via space-separated data-s2-panels)
   const railBtns = document.querySelectorAll<HTMLButtonElement>("[data-rail-section]");
-  const panels = document.querySelectorAll<HTMLElement>("[data-s2-panel]");
+  const panels = document.querySelectorAll<HTMLElement>("[data-s2-panel], [data-s2-panels]");
 
   function setSection(section: string) {
     for (const btn of railBtns) {
@@ -383,7 +419,9 @@ function initDashboard() {
       btn.setAttribute("aria-current", active ? "page" : "false");
     }
     for (const panel of panels) {
-      panel.hidden = panel.dataset.s2Panel !== section;
+      const raw = panel.dataset.s2Panels || panel.dataset.s2Panel || "";
+      const list = raw.split(/\s+/).filter(Boolean);
+      panel.hidden = !list.includes(section);
     }
     if (section === "overview") chart?.draw();
   }
@@ -434,6 +472,7 @@ function initDashboard() {
   function renderFilterChips() {
     if (!chipBar) return;
     const chips: Array<{ key: keyof DashboardFilters; label: string }> = [];
+    if (filters.source) chips.push({ key: "source", label: `Channel: ${filters.source}` });
     if (filters.country) chips.push({ key: "country", label: `Country: ${formatCountryName(filters.country)}` });
     if (filters.city) chips.push({ key: "city", label: `City: ${filters.city}` });
     if (filters.platform) chips.push({ key: "platform", label: `DSP: ${filters.platform}` });
@@ -484,6 +523,7 @@ function initDashboard() {
       filters.platform = "";
       filters.campaign = "";
       filters.quality = "";
+      filters.source = "";
       void refreshAll();
       return;
     }
@@ -493,7 +533,7 @@ function initDashboard() {
     if (key === "country") {
       filters.country = "";
       filters.city = "";
-    } else if (key === "city" || key === "platform" || key === "campaign" || key === "quality") {
+    } else if (key === "city" || key === "platform" || key === "campaign" || key === "quality" || key === "source") {
       filters[key] = "";
     }
     void refreshAll();
@@ -569,7 +609,7 @@ function initDashboard() {
     const target = event.target as Element;
     const cross = target.closest<HTMLElement>("[data-cross-filter]");
     if (!cross) return;
-    const key = cross.dataset.crossFilter as "platform" | "campaign" | "quality";
+    const key = cross.dataset.crossFilter as "platform" | "campaign" | "quality" | "source";
     const val = cross.dataset.crossVal ?? "";
     if (!key || !val) return;
     filters[key] = filters[key] === val ? "" : val;
@@ -579,34 +619,42 @@ function initDashboard() {
   function renderFunnelAndIntent(data: Record<string, any>) {
     const f = data.conversionFunnel ?? {};
     const coreF = data.funnel ?? {};
-    const landing = Number(f.landingHits ?? f.landings ?? coreF.pageViews ?? 0);
-    const views = Number(f.verifiedViews ?? f.views ?? coreF.pageViews ?? 0);
-    const audio = Number(f.audioPreviews ?? f.audioPlays ?? 0);
-    const taps = Number(f.qualifiedTaps ?? f.clicks ?? coreF.viewContents ?? 0);
-    const handoffs = Number(f.appHandoffs ?? 0);
-    const presaves = Number(f.presaves ?? f.preSaves ?? 0);
+    const sa = data.streamAttribution ?? {};
 
-    const steps = [
-      { key: "landing", val: landing, prev: landing },
-      { key: "views", val: views, prev: landing },
-      { key: "audio", val: audio, prev: views },
-      { key: "taps", val: taps, prev: views },
-      { key: "handoffs", val: handoffs, prev: taps },
-      { key: "presaves", val: presaves, prev: views }
-    ];
-    const base = Math.max(1, landing, views);
+    const funnelData: ConversionFunnelData = {
+      landingHits: Number(f.landingHits ?? f.landings ?? coreF.pageViews ?? 0),
+      verifiedViews: Number(f.verifiedViews ?? f.views ?? coreF.pageViews ?? 0),
+      audioPlays: Number(f.audioPlays ?? f.audioPreviews ?? 0),
+      qualifiedTaps: Number(f.qualifiedTaps ?? f.clicks ?? coreF.viewContents ?? 0),
+      appHandoffs: Number(f.appHandoffs ?? 0),
+      presaves: Number(f.presaves ?? f.preSaves ?? 0),
+      avgDwellMs: Number(f.avgDwellMs ?? 0),
+      avgAudioMs: Number(f.avgAudioMs ?? 0),
+      avgIntentScore: Number(f.avgIntentScore ?? 0),
+      repeatFanRate: f.repeatFanRate !== undefined ? Number(f.repeatFanRate) : undefined,
+      botFilteredHits: f.botFilteredHits !== undefined ? Number(f.botFilteredHits) : undefined,
+      bouncedTaps: f.bouncedTaps !== undefined ? Number(f.bouncedTaps) : undefined,
+      webFallbackTaps: f.webFallbackTaps !== undefined ? Number(f.webFallbackTaps) : undefined,
+      oauthPresaves: f.oauthPresaves !== undefined ? Number(f.oauthPresaves) : undefined,
+      confirmedStreams: Number(f.confirmedStreams ?? sa.totalStreams ?? 0),
+      estimatedRevenueUsd: Number(f.estimatedRevenueUsd ?? sa.totalRevenueUsd ?? 0)
+    };
 
-    for (const st of steps) {
-      const valEl = document.querySelector(`[data-funnel-val="${st.key}"]`);
-      const dropEl = document.querySelector(`[data-funnel-drop="${st.key}"]`);
-      const barEl = document.querySelector<HTMLElement>(`[data-funnel-bar="${st.key}"]`);
-      if (valEl) valEl.textContent = fmtNum(st.val);
-      const pct = st.key === "landing" ? 100 : st.prev > 0 ? Math.min(100, (st.val / st.prev) * 100) : 0;
-      if (dropEl) dropEl.textContent = st.prev > 0 ? `${pct.toFixed(1)}%` : "—";
-      if (barEl) barEl.style.width = `${Math.max(st.val > 0 ? 3 : 0, Math.min(100, (st.val / base) * 100)).toFixed(1)}%`;
-    }
+    const rawMeta = data.metaTotals ?? data.metaCampaigns?.insights?.totals ?? null;
+    const metaTotals: MetaTotalsData | null =
+      rawMeta && (Number(rawMeta.impressions ?? 0) > 0 || Number(rawMeta.spend ?? 0) > 0)
+        ? {
+            spend: Number(rawMeta.spend ?? 0),
+            impressions: Number(rawMeta.impressions ?? 0),
+            metaClicks: Number(rawMeta.metaClicks ?? rawMeta.clicks ?? 0),
+            metaResults: Number(rawMeta.metaResults ?? rawMeta.results ?? 0),
+            currency: String(rawMeta.currency ?? data.metaCampaigns?.currency ?? boot.currency ?? "USD")
+          }
+        : null;
 
-    const intentScore = Number(f.avgIntentScore ?? 0);
+    taperedFunnel?.render(funnelData, metaTotals);
+
+    const intentScore = funnelData.avgIntentScore;
     const arc = document.getElementById("s2IntentArc");
     const scoreEl = document.getElementById("s2IntentScoreVal");
     if (scoreEl) scoreEl.textContent = intentScore > 0 ? `${Math.round(intentScore)}` : "—";
@@ -622,11 +670,11 @@ function initDashboard() {
     const sfRateEl = document.getElementById("s2SuperfanRateVal");
     const multiEl = document.getElementById("s2MultiReleaseVal");
 
-    if (dwellEl) dwellEl.textContent = formatDurationMs(Number(f.avgDwellMs ?? 0));
-    if (audioEl) audioEl.textContent = formatDurationMs(Number(f.avgAudioMs ?? 0));
+    if (dwellEl) dwellEl.textContent = formatDurationMs(funnelData.avgDwellMs);
+    if (audioEl) audioEl.textContent = formatDurationMs(funnelData.avgAudioMs);
 
     const sf = data.superfans ?? {};
-    const sfRate = sf.repeatRate ?? sf.superfanRate ?? 0;
+    const sfRate = sf.repeatRate ?? sf.superfanRate ?? funnelData.repeatFanRate ?? 0;
     if (sfRateEl) sfRateEl.textContent = sfRate > 0 ? `${(sfRate * 100).toFixed(1)}%` : "0%";
     if (multiEl) multiEl.textContent = fmtNum(sf.multiReleaseFans ?? sf.repeatVisitors ?? 0);
   }
@@ -767,7 +815,10 @@ function initDashboard() {
 
     // Meta Campaign Spend / CPA Table
     const mcBody = document.getElementById("s2MetaCampaignsBody");
-    const campaigns: Array<Record<string, any>> = data.metaCampaigns ?? [];
+    const campaigns: Array<Record<string, any>> = Array.isArray(data.metaCampaigns)
+      ? data.metaCampaigns
+      : (data.metaCampaigns?.performance ?? []);
+    const mcCurrency = String(data.metaTotals?.currency ?? data.metaCampaigns?.currency ?? boot.currency ?? "USD");
     if (mcBody) {
       if (campaigns.length === 0) {
         mcBody.innerHTML = '<tr><td colspan="5" class="muted">Connect Meta Ad Account ID in Settings to overlay live ad spend and cost per qualified tap.</td></tr>';
@@ -775,8 +826,8 @@ function initDashboard() {
         mcBody.innerHTML = campaigns.map((c) => `<tr>
           <td><strong>${esc(c.displayName ?? c.campaignName ?? c.campaignId ?? "Campaign")}</strong></td>
           <td class="num">${fmtNum(c.yourTaps ?? c.clicks ?? 0)}</td>
-          <td class="num">${c.spend != null ? formatMoney(Number(c.spend), boot.currency) : "—"}</td>
-          <td class="num">${c.costPerTap != null ? formatMoney(Number(c.costPerTap), boot.currency) : "—"}</td>
+          <td class="num">${c.spend != null ? formatMoney(Number(c.spend), mcCurrency) : "—"}</td>
+          <td class="num">${c.costPerTap != null ? formatMoney(Number(c.costPerTap), mcCurrency) : "—"}</td>
           <td class="num">${c.impressions != null ? fmtNum(c.impressions) : "—"}</td>
         </tr>`).join("");
       }
@@ -823,19 +874,22 @@ function initDashboard() {
       days: String(filters.days),
       granularity: filters.granularity,
       hours: String(filters.hours),
-      unique: filters.unique ? "1" : "0"
+      unique: filters.unique ? "1" : "0",
+      funnelGroup: filters.funnelGroup
     });
     if (filters.country) params.set("country", filters.country);
     if (filters.city) params.set("city", filters.city);
     if (filters.platform) params.set("platform", filters.platform);
     if (filters.campaign) params.set("campaign", filters.campaign);
     if (filters.quality) params.set("quality", filters.quality);
+    if (filters.source) params.set("source", filters.source);
 
     const geoParams = new URLSearchParams({
       days: String(filters.granularity === "hourly" ? Math.max(1, Math.ceil(filters.hours / 24)) : filters.days)
     });
     if (filters.country) geoParams.set("country", filters.country);
     if (filters.platform) geoParams.set("platform", filters.platform);
+    if (filters.source) geoParams.set("source", filters.source);
 
     try {
       const [analyticsRes, geoRes, presavesRes] = await Promise.all([
@@ -871,6 +925,20 @@ function initDashboard() {
         renderTrafficQuality(data.trafficQuality ?? null);
         renderStreamAttribution(data.streamAttribution ?? null);
         renderMetaAndCapi(data);
+
+        if (attributionFlow) {
+          attributionFlow.setActiveFilters(
+            {
+              source: filters.source,
+              campaign: filters.campaign,
+              country: filters.country,
+              platform: filters.platform
+            },
+            String(data.metaTotals?.currency ?? data.metaCampaigns?.currency ?? boot.currency ?? "USD")
+          );
+          attributionFlow.renderSankey((data.attributionSankey ?? null) as AttributionSankeyData | null);
+          attributionFlow.renderSourceMatrix((data.sourceFunnels ?? null) as SourceFunnelRow[] | null);
+        }
 
         // Breakdowns
         renderBarBreakdown(

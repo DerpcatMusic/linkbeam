@@ -39,7 +39,8 @@ for route in "${routes[@]}"; do
   curl --fail --silent --show-error --output /dev/null "${BASE_URL}${route}"
 done
 
-curl --fail --silent --show-error "${BASE_URL}/" | grep -Eqi '<html|<!doctype html'
+root_html="$(curl --fail --silent --show-error "${BASE_URL}/")"
+grep -Eqi '<html|<!doctype html' <<<"${root_html}"
 
 assert_max_bytes() {
   local label="$1"

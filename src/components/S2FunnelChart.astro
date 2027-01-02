@@ -5,96 +5,38 @@ interface Props {
 const { id = "s2FunnelSection" } = Astro.props;
 ---
 
-<section class="s2-card s2-funnel-card" id={id} aria-label="6-step conversion funnel and listener intent">
+<section class="s2-card s2-funnel-card" id={id} aria-label="Tapered conversion funnel and listener intent">
   <div class="s2-card-head">
     <div>
-      <h2>6-Step Conversion Funnel & Intent Telemetry</h2>
-      <p class="s2-card-sub" id="s2FunnelSubtitle">Landing hits through verified audio engagement, app handoffs, and pre-saves.</p>
+      <h2>Conversion Funnel & Listener Intent</h2>
+      <p class="s2-card-sub" id="s2FunnelSubtitle">Geometric stage-by-stage retention from ad impressions & landing hits through app handoffs and saves.</p>
     </div>
-    <div class="s2-funnel-badges">
-      <span class="badge informative" id="s2FunnelRangePill">Live telemetry</span>
+    <div class="s2-funnel-controls">
+      <span class="badge warn" id="s2FunnelBotBadge" hidden></span>
+      <div class="s2-segmented" role="group" aria-label="Funnel display mode" id="s2FunnelModeToggle">
+        <button type="button" class="s2-seg-btn is-active" data-funnel-mode="volume" aria-pressed="true">Volume Funnel</button>
+        <button type="button" class="s2-seg-btn" data-funnel-mode="retention" aria-pressed="false">Retention %</button>
+        <button type="button" class="s2-seg-btn" data-funnel-mode="cost" aria-pressed="false">Cost / Stage</button>
+      </div>
     </div>
   </div>
 
+  <p class="s2-funnel-cost-hint" id="s2FunnelCostHint" hidden>
+    Connect a Meta Ad Account ID in Tracking Settings to compute live Cost / View, Cost / Tap, and Cost / Handoff.
+  </p>
+
   <div class="s2-funnel-layout">
-    <div class="s2-funnel-steps" id="s2FunnelSteps" aria-live="polite">
-      <div class="s2-funnel-step" data-step="landing">
-        <div class="s2-step-meta">
-          <span class="s2-step-index">1</span>
-          <span class="s2-step-name">Landing Hits</span>
-          <span class="s2-step-drop tabular-nums" data-funnel-drop="landing">100%</span>
-          <strong class="s2-step-val tabular-nums" data-funnel-val="landing">—</strong>
-        </div>
-        <div class="s2-bar-track s2-funnel-track">
-          <div class="s2-bar-fill" data-funnel-bar="landing" style="width:100%;background:var(--s2-viz-indigo)"></div>
-        </div>
+    <div class="s2-tapered-wrap">
+      <div class="s2-tapered-canvas" id="s2TaperedFunnelCanvas" aria-live="polite">
+        <div class="s2-skeleton" style="height:20rem"></div>
       </div>
-
-      <div class="s2-funnel-step" data-step="views">
-        <div class="s2-step-meta">
-          <span class="s2-step-index">2</span>
-          <span class="s2-step-name">Verified Views</span>
-          <span class="s2-step-drop tabular-nums" data-funnel-drop="views">—</span>
-          <strong class="s2-step-val tabular-nums" data-funnel-val="views">—</strong>
-        </div>
-        <div class="s2-bar-track s2-funnel-track">
-          <div class="s2-bar-fill" data-funnel-bar="views" style="width:0%;background:var(--s2-accent)"></div>
-        </div>
-      </div>
-
-      <div class="s2-funnel-step" data-step="audio">
-        <div class="s2-step-meta">
-          <span class="s2-step-index">3</span>
-          <span class="s2-step-name">Audio Previews</span>
-          <span class="s2-step-drop tabular-nums" data-funnel-drop="audio">—</span>
-          <strong class="s2-step-val tabular-nums" data-funnel-val="audio">—</strong>
-        </div>
-        <div class="s2-bar-track s2-funnel-track">
-          <div class="s2-bar-fill" data-funnel-bar="audio" style="width:0%;background:var(--s2-viz-fuchsia)"></div>
-        </div>
-      </div>
-
-      <div class="s2-funnel-step" data-step="taps">
-        <div class="s2-step-meta">
-          <span class="s2-step-index">4</span>
-          <span class="s2-step-name">Qualified Taps</span>
-          <span class="s2-step-drop tabular-nums" data-funnel-drop="taps">—</span>
-          <strong class="s2-step-val tabular-nums" data-funnel-val="taps">—</strong>
-        </div>
-        <div class="s2-bar-track s2-funnel-track">
-          <div class="s2-bar-fill" data-funnel-bar="taps" style="width:0%;background:var(--s2-viz-celery)"></div>
-        </div>
-      </div>
-
-      <div class="s2-funnel-step" data-step="handoffs">
-        <div class="s2-step-meta">
-          <span class="s2-step-index">5</span>
-          <span class="s2-step-name">App Handoffs</span>
-          <span class="s2-step-drop tabular-nums" data-funnel-drop="handoffs">—</span>
-          <strong class="s2-step-val tabular-nums" data-funnel-val="handoffs">—</strong>
-        </div>
-        <div class="s2-bar-track s2-funnel-track">
-          <div class="s2-bar-fill" data-funnel-bar="handoffs" style="width:0%;background:var(--s2-viz-cyan)"></div>
-        </div>
-      </div>
-
-      <div class="s2-funnel-step" data-step="presaves">
-        <div class="s2-step-meta">
-          <span class="s2-step-index">6</span>
-          <span class="s2-step-name">Pre-Saves & Signups</span>
-          <span class="s2-step-drop tabular-nums" data-funnel-drop="presaves">—</span>
-          <strong class="s2-step-val tabular-nums" data-funnel-val="presaves">—</strong>
-        </div>
-        <div class="s2-bar-track s2-funnel-track">
-          <div class="s2-bar-fill" data-funnel-bar="presaves" style="width:0%;background:var(--s2-viz-orange)"></div>
-        </div>
-      </div>
+      <div class="s2-funnel-tooltip" id="s2FunnelTooltip" hidden></div>
     </div>
 
     <aside class="s2-intent-rail" aria-label="Engagement and superfan gauges">
       <div class="s2-gauge-box">
         <svg class="s2-gauge-svg" viewBox="0 0 120 74" aria-hidden="true">
-          <path d="M 14 64 A 46 46 0 0 1 106 64" fill="none" stroke="var(--s2-bg-layer-2)" stroke-width="10" stroke-linecap="round" />
+          <path d="M 14 64 A 46 46 0 0 1 106 64" fill="none" stroke="var(--s2-bg-layer-1)" stroke-width="10" stroke-linecap="round" />
           <path id="s2IntentArc" d="M 14 64 A 46 46 0 0 1 106 64" fill="none" stroke="var(--s2-accent)" stroke-width="10" stroke-linecap="round" stroke-dasharray="145" stroke-dashoffset="145" />
         </svg>
         <div class="s2-gauge-readout">
@@ -126,68 +68,148 @@ const { id = "s2FunnelSection" } = Astro.props;
 </section>
 
 <style>
+  .s2-funnel-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+
+  .s2-funnel-cost-hint {
+    margin: -0.25rem 0 0.75rem;
+    padding: 0.45rem 0.75rem;
+    border-radius: 8px;
+    background: var(--s2-informative-soft);
+    color: var(--s2-text-primary);
+    font-size: 0.76rem;
+    font-weight: 550;
+  }
+
   .s2-funnel-layout {
     display: grid;
-    grid-template-columns: minmax(0, 1.55fr) minmax(15rem, 0.95fr);
+    grid-template-columns: minmax(0, 1.7fr) minmax(15rem, 0.85fr);
     gap: 1.25rem;
     align-items: start;
   }
 
-  .s2-funnel-steps {
-    display: grid;
-    gap: 0.72rem;
+  .s2-tapered-wrap {
+    position: relative;
+    min-width: 0;
   }
 
-  .s2-funnel-step {
-    display: grid;
-    gap: 0.3rem;
+  .s2-tapered-canvas {
+    width: 100%;
+    position: relative;
   }
 
-  .s2-step-meta {
-    display: grid;
-    grid-template-columns: auto 1fr auto auto;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 0.83rem;
+  .s2-tapered-canvas :global(svg.s2-tapered-svg) {
+    display: block;
+    width: 100%;
+    height: auto;
   }
 
-  .s2-step-index {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 1.35rem;
-    height: 1.35rem;
-    border-radius: 50%;
-    background: var(--s2-bg-layer-2);
+  .s2-tapered-canvas :global(.s2-funnel-stage-g) {
+    cursor: pointer;
+  }
+
+  .s2-tapered-canvas :global(.s2-stage-bar) {
+    transition: filter 140ms var(--s2-ease), opacity 140ms var(--s2-ease);
+  }
+
+  .s2-tapered-canvas :global(.s2-funnel-stage-g:hover .s2-stage-bar) {
+    filter: brightness(1.14);
+  }
+
+  .s2-tapered-canvas :global(.s2-stage-index-txt) {
+    font-size: 10.5px;
+    font-weight: 700;
+    fill: var(--s2-text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .s2-tapered-canvas :global(.s2-stage-label-txt) {
+    font-size: 12px;
+    font-weight: 650;
+    fill: var(--s2-text-primary);
+  }
+
+  .s2-tapered-canvas :global(.s2-stage-badge-txt) {
+    font-size: 9.5px;
+    font-weight: 600;
+    fill: var(--s2-notice);
+  }
+
+  .s2-tapered-canvas :global(.s2-stage-bar-val) {
+    font-size: 12px;
+    font-weight: 750;
+    fill: #ffffff;
+    font-variant-numeric: tabular-nums;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+    pointer-events: none;
+  }
+
+  .s2-tapered-canvas :global(.s2-stage-right-val) {
+    font-size: 12px;
+    font-weight: 700;
+    fill: var(--s2-text-primary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .s2-tapered-canvas :global(.s2-stage-right-sub) {
+    font-size: 10px;
+    font-weight: 550;
+    fill: var(--s2-text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .s2-tapered-canvas :global(.s2-step-conv-pill) {
+    fill: var(--s2-bg-elevated);
+    stroke: var(--s2-border-strong);
+    stroke-width: 1px;
+  }
+
+  .s2-tapered-canvas :global(.s2-step-conv-text) {
+    font-size: 9.5px;
+    font-weight: 700;
+    fill: var(--s2-text-primary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .s2-tapered-canvas :global(.s2-drop-text) {
+    font-size: 9.5px;
+    font-weight: 600;
+    fill: var(--s2-text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .s2-funnel-tooltip {
+    position: absolute;
+    z-index: 12;
+    pointer-events: none;
+    min-width: 13rem;
+    padding: 0.65rem 0.8rem;
+    border-radius: 10px;
+    background: var(--s2-bg-elevated);
     border: 1px solid var(--s2-border-strong);
-    color: var(--s2-text-secondary);
-    font-size: 0.7rem;
-    font-weight: 700;
-  }
-
-  .s2-step-name {
-    font-weight: 600;
+    box-shadow: var(--s2-shadow-pop);
     color: var(--s2-text-primary);
+    font-size: 0.76rem;
   }
 
-  .s2-step-drop {
-    padding: 0.1rem 0.48rem;
-    border-radius: 9999px;
-    background: var(--s2-bg-layer-2);
-    color: var(--s2-text-secondary);
-    font-size: 0.72rem;
-    font-weight: 600;
-  }
-
-  .s2-step-val {
-    min-width: 3.8rem;
-    text-align: right;
-    font-size: 0.9rem;
+  .s2-funnel-tooltip :global(.s2-tip-title) {
     font-weight: 700;
+    margin-bottom: 0.35rem;
+    font-size: 0.82rem;
   }
 
-  .s2-funnel-track {
-    height: 9px;
+  .s2-funnel-tooltip :global(.s2-tip-notes) {
+    margin-top: 0.45rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid var(--s2-border);
+    font-size: 0.72rem;
+    color: var(--s2-text-secondary);
+    display: grid;
+    gap: 0.15rem;
   }
 
   .s2-intent-rail {
@@ -263,7 +285,7 @@ const { id = "s2FunnelSection" } = Astro.props;
     color: var(--s2-positive);
   }
 
-  @media (max-width: 860px) {
+  @media (max-width: 900px) {
     .s2-funnel-layout {
       grid-template-columns: 1fr;
     }

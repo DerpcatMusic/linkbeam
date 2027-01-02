@@ -19,6 +19,7 @@ import { defer, getRuntimeEnv, requireAdmin, type RuntimeEnv } from "@lib/runtim
 import { getMetaAccessToken, getMetaAdAccountId, getMetaCurrency, getMetaPixelId } from "@lib/settings";
 import {
   getAdBreakdown,
+  getAttributionSankey,
   getBrowserBreakdown,
   getCampaignBreakdown,
   getCityConversionBreakdown,
@@ -34,12 +35,15 @@ import {
   getPlacementBreakdown,
   getPlatformClicks,
   getReferrerBreakdown,
+  getSourceFunnelBreakdown,
   getStreamAttributionSummary,
   getSuperfanStats,
   getTrafficQualityBreakdown,
   getUniqueTimeseries,
   getUniqueVisitors,
-  type AnalyticsFilters
+  type AnalyticsFilters,
+  type FunnelGroupBy,
+  type SourceFunnelRow
 } from "@lib/stats";
 
 const META_SWR_FRESH_MS = 5 * 60 * 1000;
@@ -99,20 +103,28 @@ async function getKvSwr<T>(
   return fresh;
 }
 
+const FUNNEL_GROUPS = new Set<FunnelGroupBy>(["source", "campaign", "ad", "placement", "country"]);
+
+function parseFunnelGroup(raw: string | null): FunnelGroupBy {
+  const normalized = raw?.trim().toLowerCase() as FunnelGroupBy;
+  return FUNNEL_GROUPS.has(normalized) ? normalized : "source";
+}
+
 function parseFilters(params: URLSearchParams): AnalyticsFilters {
   const country = params.get("country")?.trim().toUpperCase() || undefined;
   const city = params.get("city")?.trim() || undefined;
   const platform = params.get("platform")?.trim().toLowerCase() || undefined;
   const campaign = params.get("campaign")?.trim() || undefined;
   const quality = params.get("quality")?.trim().toLowerCase() || undefined;
-  return { country, city, platform, campaign, quality };
+  const source = params.get("source")?.trim().toLowerCase() || undefined;
+  return { country, city, platform, campaign, quality, source };
 }
 
 /**
  * Full Spectrum 2 interactive analytics JSON payload with live cross-filtering
  * and 5-minute stale-while-revalidate KV caching for Meta Graph API data.
  *
- * GET /api/admin/links/[id]/analytics?days=7&granularity=daily&hours=24&unique=0&country=&city=&platform=&campaign=&quality=
+ * GET /api/admin/links/[id]/analytics?days=7&granularity=daily&hours=24&unique=0&country=&city=&platform=&campaign=&quality=&source=&funnelGroup=source
  */
 export const GET: APIRoute = async (context) => {
   const env = getRuntimeEnv(context);
@@ -131,6 +143,7 @@ export const GET: APIRoute = async (context) => {
   const hours = Number.isFinite(rawHours) && rawHours >= 1 && rawHours <= 168 ? Math.round(rawHours) : 24;
   const unique = params.get("unique") === "1" || params.get("unique") === "true";
   const filters = parseFilters(params);
+  const funnelGroup = parseFunnelGroup(params.get("funnelGroup"));
 
   const isHourly = granularity === "hourly";
   const rangeLabel = isHourly
@@ -146,6 +159,8 @@ export const GET: APIRoute = async (context) => {
   const [
     funnel,
     conversionFunnel,
+    attributionSankey,
+    rawSourceFunnels,
     timeseries,
     heatmap,
     uniqueVisitors,
@@ -167,6 +182,8 @@ export const GET: APIRoute = async (context) => {
   ] = await Promise.all([
     getFunnelStats(env, link.id, days, filters),
     getConversionFunnel(env, link.id, days, filters),
+    getAttributionSankey(env, link.id, days, filters),
+    getSourceFunnelBreakdown(env, link.id, days, filters, funnelGroup),
     isHourly
       ? getHourlyTimeseries(env, link.id, hours, filters)
       : unique
@@ -256,12 +273,80 @@ export const GET: APIRoute = async (context) => {
     })()
   ]);
 
+  const enrichedConversionFunnel = {
+    ...conversionFunnel,
+    confirmedStreams: streamAttribution.totalStreams,
+    estimatedRevenueUsd: streamAttribution.totalRevenueUsd
+  };
+
+  const performanceRows = metaCampaigns?.performance ?? [];
+  const matchedMetaRows = performanceRows.filter(
+    (row) => row.spend !== null || row.impressions !== null || row.metaClicks !== null || row.metaResults !== null
+  );
+  const metaTotals =
+    matchedMetaRows.length > 0
+      ? {
+          spend: matchedMetaRows.reduce((sum, row) => sum + (row.spend ?? 0), 0),
+          impressions: matchedMetaRows.reduce((sum, row) => sum + (row.impressions ?? 0), 0),
+          metaClicks: matchedMetaRows.reduce((sum, row) => sum + (row.metaClicks ?? 0), 0),
+          metaResults: matchedMetaRows.reduce((sum, row) => sum + (row.metaResults ?? 0), 0),
+          currency: metaCampaigns?.currency ?? currency
+        }
+      : null;
+
+  let sourceFunnels: SourceFunnelRow[] = rawSourceFunnels;
+  if (funnelGroup === "campaign" && metaCampaigns) {
+    const perfById = new Map<string, { displayName: string; spend: number | null; impressions: number | null; metaClicks: number | null }>();
+    const perfByName = new Map<string, { displayName: string; spend: number | null; impressions: number | null; metaClicks: number | null }>();
+    for (const row of metaCampaigns.insights?.campaigns ?? []) {
+      const entry = {
+        displayName: row.campaignName,
+        spend: row.spend,
+        impressions: row.impressions,
+        metaClicks: row.clicks
+      };
+      if (row.campaignId) perfById.set(row.campaignId.trim(), entry);
+      if (row.campaignName) perfByName.set(row.campaignName.trim().toLowerCase(), entry);
+    }
+    for (const row of performanceRows) {
+      const entry = {
+        displayName: row.displayName,
+        spend: row.spend,
+        impressions: row.impressions,
+        metaClicks: row.metaClicks
+      };
+      if (row.campaignId) perfById.set(row.campaignId.trim(), entry);
+      if (row.displayName) perfByName.set(row.displayName.trim().toLowerCase(), entry);
+    }
+
+    sourceFunnels = rawSourceFunnels.map((row) => {
+      const matched = perfById.get(row.key.trim()) ?? perfByName.get(row.label.trim().toLowerCase());
+      if (!matched || (matched.spend === null && matched.impressions === null && matched.metaClicks === null)) {
+        return row;
+      }
+      const spend = matched.spend;
+      return {
+        ...row,
+        label: row.label === row.key && matched.displayName ? matched.displayName : row.label,
+        spend,
+        impressions: matched.impressions,
+        metaClicks: matched.metaClicks,
+        costPerTap: spend !== null && row.qualifiedTaps > 0 ? spend / row.qualifiedTaps : null,
+        costPerHandoff: spend !== null && row.appHandoffs > 0 ? spend / row.appHandoffs : null
+      };
+    });
+  }
+
   return json(
     {
       linkId: link.id,
       rangeLabel,
       funnel,
-      conversionFunnel,
+      conversionFunnel: enrichedConversionFunnel,
+      attributionSankey,
+      sourceFunnels,
+      funnelGroup,
+      metaTotals,
       timeseries,
       heatmap,
       uniqueVisitors,

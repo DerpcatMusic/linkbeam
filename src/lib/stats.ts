@@ -1,5 +1,5 @@
 import type { RuntimeEnv } from "@lib/runtime";
-import type { Platform, SmartLink } from "@lib/types";
+import { platformLabels, type Platform, type SmartLink } from "@lib/types";
 
 export interface LinkStats {
   views: number;
@@ -15,6 +15,7 @@ export interface AnalyticsFilters {
   platform?: string;
   campaign?: string;
   quality?: string;
+  source?: string;
 }
 
 export interface TimeseriesPoint {
@@ -49,8 +50,62 @@ export interface ConversionFunnel {
   appHandoffs: number;
   presaves: number;
   avgDwellMs: number;
+  avgAudioMs: number;
   avgIntentScore: number;
   repeatFanRate: number;
+  botFilteredHits: number;
+  bouncedTaps: number;
+  webFallbackTaps: number;
+  oauthPresaves: number;
+  confirmedStreams: number;
+  estimatedRevenueUsd: number;
+}
+
+export interface SankeyNode {
+  id: string;
+  column: 0 | 1 | 2 | 3;
+  label: string;
+  value: number;
+  filterKey?: "source" | "campaign" | "country" | "platform";
+  filterValue?: string;
+}
+
+export interface SankeyLink {
+  source: string;
+  target: string;
+  value: number;
+}
+
+export interface AttributionSankeyData {
+  nodes: SankeyNode[];
+  links: SankeyLink[];
+  totalEvents: number;
+}
+
+export type FunnelGroupBy = "source" | "campaign" | "ad" | "placement" | "country";
+
+export interface SourceFunnelRow {
+  key: string;
+  label: string;
+  groupBy: FunnelGroupBy;
+  landingHits: number;
+  verifiedViews: number;
+  viewRate: number;
+  audioPlays: number;
+  audioRate: number;
+  qualifiedTaps: number;
+  tapCtr: number;
+  appHandoffs: number;
+  handoffRate: number;
+  presaves: number;
+  avgIntentScore: number;
+  avgDwellMs: number;
+  cleanShare: number;
+  spend?: number | null;
+  impressions?: number | null;
+  metaClicks?: number | null;
+  costPerTap?: number | null;
+  costPerHandoff?: number | null;
 }
 
 export interface GeoConversionRow {
@@ -257,6 +312,81 @@ function buildFilterClauses(
   if (quality) {
     clauses.push(`${prefix}traffic_quality = ?`);
     bindings.push(quality);
+  }
+  const source = filters.source?.trim().toLowerCase();
+  if (source) {
+    const paidNetworks = "('meta', 'tiktok', 'google', 'snap', 'reddit')";
+    switch (source) {
+      case "meta":
+        clauses.push(
+          `(${prefix}click_network = 'meta' OR LOWER(${prefix}utm_source) IN ('meta', 'meta_ads', 'fb_ads', 'facebook_ads', 'ig_ads'))`
+        );
+        break;
+      case "tiktok":
+        clauses.push(
+          `(${prefix}click_network = 'tiktok' OR (${prefix}click_network NOT IN ('meta', 'google', 'snap', 'reddit') AND (LOWER(${prefix}utm_source) IN ('tiktok', 'tiktok_ads', 'tt') OR (${prefix}utm_source = '' AND LOWER(${prefix}referrer) LIKE '%tiktok.com%'))))`
+        );
+        break;
+      case "google":
+        clauses.push(
+          `(${prefix}click_network = 'google' OR (${prefix}click_network NOT IN ('meta', 'tiktok', 'snap', 'reddit') AND (LOWER(${prefix}utm_source) IN ('google', 'google_ads', 'adwords', 'gads') OR (${prefix}utm_source = '' AND LOWER(${prefix}referrer) LIKE '%google.%'))))`
+        );
+        break;
+      case "snap":
+      case "snapchat":
+        clauses.push(
+          `(${prefix}click_network = 'snap' OR (${prefix}click_network NOT IN ('meta', 'tiktok', 'google', 'reddit') AND (LOWER(${prefix}utm_source) IN ('snap', 'snapchat', 'snap_ads') OR (${prefix}utm_source = '' AND LOWER(${prefix}referrer) LIKE '%snapchat.com%'))))`
+        );
+        break;
+      case "reddit":
+        clauses.push(
+          `(${prefix}click_network = 'reddit' OR (${prefix}click_network NOT IN ('meta', 'tiktok', 'google', 'snap') AND (LOWER(${prefix}utm_source) IN ('reddit', 'reddit_ads') OR (${prefix}utm_source = '' AND (LOWER(${prefix}referrer) LIKE '%reddit.com%' OR LOWER(${prefix}referrer) LIKE '%redd.it%')))))`
+        );
+        break;
+      case "organic":
+        clauses.push(`(${prefix}click_network IN ('', 'organic'))`);
+        break;
+      case "instagram":
+      case "ig":
+        clauses.push(
+          `(${prefix}click_network NOT IN ${paidNetworks} AND (LOWER(${prefix}utm_source) IN ('instagram', 'ig') OR (${prefix}utm_source = '' AND (LOWER(${prefix}referrer) LIKE '%instagram.com%' OR LOWER(${prefix}referrer) LIKE '%ig.me%'))))`
+        );
+        break;
+      case "facebook":
+      case "fb":
+        clauses.push(
+          `(${prefix}click_network NOT IN ${paidNetworks} AND (LOWER(${prefix}utm_source) IN ('facebook', 'fb') OR (${prefix}utm_source = '' AND (LOWER(${prefix}referrer) LIKE '%facebook.com%' OR LOWER(${prefix}referrer) LIKE '%fb.com%' OR LOWER(${prefix}referrer) LIKE '%fb.me%'))))`
+        );
+        break;
+      case "youtube":
+      case "yt":
+        clauses.push(
+          `(${prefix}click_network NOT IN ${paidNetworks} AND (LOWER(${prefix}utm_source) IN ('youtube', 'yt') OR (${prefix}utm_source = '' AND (LOWER(${prefix}referrer) LIKE '%youtube.com%' OR LOWER(${prefix}referrer) LIKE '%youtu.be%'))))`
+        );
+        break;
+      case "spotify":
+        clauses.push(
+          `(${prefix}click_network NOT IN ${paidNetworks} AND (LOWER(${prefix}utm_source) = 'spotify' OR (${prefix}utm_source = '' AND LOWER(${prefix}referrer) LIKE '%spotify.com%')))`
+        );
+        break;
+      case "twitter":
+      case "x":
+        clauses.push(
+          `(${prefix}click_network NOT IN ${paidNetworks} AND (LOWER(${prefix}utm_source) IN ('twitter', 'x', 't.co') OR (${prefix}utm_source = '' AND (LOWER(${prefix}referrer) LIKE '%twitter.com%' OR LOWER(${prefix}referrer) LIKE '%//t.co%' OR LOWER(${prefix}referrer) LIKE '%//x.com%' OR LOWER(${prefix}referrer) LIKE '%.x.com%'))))`
+        );
+        break;
+      case "direct":
+        clauses.push(
+          `(${prefix}click_network IN ('', 'organic') AND (LOWER(${prefix}utm_source) = 'direct' OR (${prefix}utm_source = '' AND ${prefix}referrer = '')))`
+        );
+        break;
+      default:
+        clauses.push(
+          `(${prefix}click_network = ? OR LOWER(${prefix}utm_source) = ? OR LOWER(${prefix}referrer) LIKE ?)`
+        );
+        bindings.push(source, source, `%${source}%`);
+        break;
+    }
   }
 
   return {
@@ -792,53 +922,668 @@ export async function getConversionFunnel(
   env: RuntimeEnv,
   linkId: string,
   days: number,
-  filters?: AnalyticsFilters
+  filters?: AnalyticsFilters,
+  link?: SmartLink
 ): Promise<ConversionFunnel> {
   const startDay = startDayForRange(days);
   const filter = buildFilterClauses(filters, "m");
-  const row = await env.DB.prepare(
+
+  const oauthQuery = (async (): Promise<number> => {
+    try {
+      const oauthClauses = ["link_id = ?", "substr(created_at, 1, 10) >= ?"];
+      const oauthBindings: unknown[] = [linkId, startDay];
+      const country = filters?.country?.trim().toUpperCase();
+      if (country) {
+        oauthClauses.push("UPPER(account_country) = ?");
+        oauthBindings.push(country);
+      }
+      const platform = filters?.platform?.trim().toLowerCase();
+      if (platform) {
+        oauthClauses.push("LOWER(provider) = ?");
+        oauthBindings.push(platform);
+      }
+      const res = await env.DB.prepare(
+        `SELECT COUNT(*) AS count FROM presave_authorizations WHERE ${oauthClauses.join(" AND ")}`
+      )
+        .bind(...oauthBindings)
+        .first<{ count: number }>();
+      return Number(res?.count ?? 0);
+    } catch {
+      return 0;
+    }
+  })();
+
+  const [row, oauthPresaves, streamSummary] = await Promise.all([
+    env.DB.prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN m.kind = 'view' THEN 1 ELSE 0 END), 0) AS landingHits,
+         COALESCE(SUM(CASE WHEN m.kind = 'view' AND m.qualified = 1 THEN 1 ELSE 0 END), 0) AS verifiedViews,
+         COALESCE(SUM(CASE WHEN m.kind = 'view' AND m.qualified = 0 THEN 1 ELSE 0 END), 0) AS botFilteredHits,
+         COALESCE(SUM(CASE WHEN (m.kind = 'audio_play' OR m.audio_played = 1) AND (m.kind NOT IN ('view', 'click', 'presave') OR m.qualified = 1) THEN 1 ELSE 0 END), 0) AS audioPlays,
+         COALESCE(SUM(CASE WHEN m.kind IN ('click', 'presave') AND m.qualified = 1 THEN 1 ELSE 0 END), 0) AS qualifiedTaps,
+         COALESCE(SUM(CASE WHEN m.handoff_status = 'app_opened' AND (m.kind NOT IN ('view', 'click', 'presave') OR m.qualified = 1) THEN 1 ELSE 0 END), 0) AS appHandoffs,
+         COALESCE(SUM(CASE WHEN m.kind IN ('click', 'presave') AND m.qualified = 1 AND m.handoff_status = 'bounced' THEN 1 ELSE 0 END), 0) AS bouncedTaps,
+         COALESCE(SUM(CASE WHEN m.kind IN ('click', 'presave') AND m.qualified = 1 AND m.handoff_status = 'web_fallback' THEN 1 ELSE 0 END), 0) AS webFallbackTaps,
+         COALESCE(SUM(CASE WHEN (m.kind = 'presave' AND m.qualified = 1) OR m.kind = 'subscribe' THEN 1 ELSE 0 END), 0) AS presaves,
+         COALESCE(AVG(CASE WHEN m.dwell_ms > 0 AND (m.kind NOT IN ('view', 'click', 'presave') OR m.qualified = 1) THEN m.dwell_ms END), 0) AS avgDwellMs,
+         COALESCE(AVG(CASE WHEN m.audio_ms > 0 AND (m.kind NOT IN ('view', 'click', 'presave') OR m.qualified = 1) THEN m.audio_ms END), 0) AS avgAudioMs,
+         COALESCE(AVG(CASE WHEN m.intent_score > 0 AND (m.kind NOT IN ('view', 'click', 'presave') OR m.qualified = 1) THEN m.intent_score END), 0) AS avgIntentScore,
+         COUNT(DISTINCT CASE WHEN m.visitor_hash != '' AND (m.kind NOT IN ('view', 'click', 'presave') OR m.qualified = 1) THEN m.visitor_hash END) AS totalVisitors,
+         COUNT(DISTINCT CASE WHEN m.visitor_hash != '' AND COALESCE(v.releases_count, 1) > 1 AND (m.kind NOT IN ('view', 'click', 'presave') OR m.qualified = 1) THEN m.visitor_hash END) AS repeatFans
+       FROM metric_events m
+       LEFT JOIN visitors v ON v.visitor_hash = m.visitor_hash
+       WHERE m.link_id = ? AND m.day >= ?${filter.sql}`
+    )
+      .bind(linkId, startDay, ...filter.bindings)
+      .first<{
+        landingHits: number;
+        verifiedViews: number;
+        botFilteredHits: number;
+        audioPlays: number;
+        qualifiedTaps: number;
+        appHandoffs: number;
+        bouncedTaps: number;
+        webFallbackTaps: number;
+        presaves: number;
+        avgDwellMs: number;
+        avgAudioMs: number;
+        avgIntentScore: number;
+        totalVisitors: number;
+        repeatFans: number;
+      }>(),
+    oauthQuery,
+    link ? getStreamAttributionSummary(env, link, days) : Promise.resolve(null)
+  ]);
+
+  const landingHits = Number(row?.landingHits ?? 0);
+  const verifiedViews = Number(row?.verifiedViews ?? 0);
+  const totalVisitors = Number(row?.totalVisitors ?? 0);
+  const repeatFans = Number(row?.repeatFans ?? 0);
+  return {
+    landingHits,
+    verifiedViews,
+    audioPlays: Number(row?.audioPlays ?? 0),
+    qualifiedTaps: Number(row?.qualifiedTaps ?? 0),
+    appHandoffs: Number(row?.appHandoffs ?? 0),
+    presaves: Number(row?.presaves ?? 0),
+    avgDwellMs: Number(row?.avgDwellMs ?? 0),
+    avgAudioMs: Number(row?.avgAudioMs ?? 0),
+    avgIntentScore: Number(row?.avgIntentScore ?? 0),
+    repeatFanRate: totalVisitors > 0 ? repeatFans / totalVisitors : 0,
+    botFilteredHits: Math.max(Number(row?.botFilteredHits ?? 0), Math.max(0, landingHits - verifiedViews)),
+    bouncedTaps: Number(row?.bouncedTaps ?? 0),
+    webFallbackTaps: Number(row?.webFallbackTaps ?? 0),
+    oauthPresaves,
+    confirmedStreams: streamSummary?.totalStreams ?? 0,
+    estimatedRevenueUsd: streamSummary?.totalRevenueUsd ?? 0
+  };
+}
+
+const KNOWN_SOURCE_LABELS: Record<string, string> = {
+  meta: "Meta Ads",
+  tiktok: "TikTok Ads",
+  google: "Google Ads",
+  snap: "Snap Ads",
+  reddit: "Reddit Ads",
+  instagram: "Instagram",
+  facebook: "Facebook",
+  youtube: "YouTube",
+  spotify: "Spotify",
+  twitter: "X / Twitter",
+  direct: "Direct"
+};
+
+function sourceLabelForKey(key: string, fallbackRaw?: string): string {
+  const lower = key.trim().toLowerCase();
+  if (lower in KNOWN_SOURCE_LABELS) return KNOWN_SOURCE_LABELS[lower];
+  return fallbackRaw?.trim() || key;
+}
+
+function normalizeTrafficSource(row: {
+  click_network?: string;
+  utm_source?: string;
+  referrer?: string;
+}): { key: string; label: string } {
+  const net = (row.click_network ?? "").trim().toLowerCase();
+  if (net === "meta" || net === "tiktok" || net === "google" || net === "snap" || net === "reddit") {
+    return { key: net, label: KNOWN_SOURCE_LABELS[net] };
+  }
+
+  const rawUtm = (row.utm_source ?? "").trim();
+  const utm = rawUtm.toLowerCase();
+  if (utm) {
+    if (utm === "meta" || utm === "meta_ads" || utm === "fb_ads" || utm === "facebook_ads" || utm === "ig_ads") {
+      return { key: "meta", label: KNOWN_SOURCE_LABELS.meta };
+    }
+    if (utm === "tiktok" || utm === "tiktok_ads" || utm === "tt") {
+      return { key: "tiktok", label: KNOWN_SOURCE_LABELS.tiktok };
+    }
+    if (utm === "google" || utm === "google_ads" || utm === "adwords" || utm === "gads") {
+      return { key: "google", label: KNOWN_SOURCE_LABELS.google };
+    }
+    if (utm === "snap" || utm === "snapchat" || utm === "snap_ads") {
+      return { key: "snap", label: KNOWN_SOURCE_LABELS.snap };
+    }
+    if (utm === "reddit" || utm === "reddit_ads") {
+      return { key: "reddit", label: KNOWN_SOURCE_LABELS.reddit };
+    }
+    if (utm === "instagram" || utm === "ig") {
+      return { key: "instagram", label: KNOWN_SOURCE_LABELS.instagram };
+    }
+    if (utm === "facebook" || utm === "fb") {
+      return { key: "facebook", label: KNOWN_SOURCE_LABELS.facebook };
+    }
+    if (utm === "youtube" || utm === "yt") {
+      return { key: "youtube", label: KNOWN_SOURCE_LABELS.youtube };
+    }
+    if (utm === "spotify") {
+      return { key: "spotify", label: KNOWN_SOURCE_LABELS.spotify };
+    }
+    if (utm === "twitter" || utm === "x" || utm === "t.co") {
+      return { key: "twitter", label: KNOWN_SOURCE_LABELS.twitter };
+    }
+    if (utm === "direct") {
+      return { key: "direct", label: KNOWN_SOURCE_LABELS.direct };
+    }
+    return { key: utm, label: rawUtm };
+  }
+
+  const rawRef = (row.referrer ?? "").trim();
+  if (!rawRef) {
+    return { key: "direct", label: KNOWN_SOURCE_LABELS.direct };
+  }
+  const host = referrerHost(rawRef).toLowerCase();
+  if (!host || host === "direct") {
+    return { key: "direct", label: KNOWN_SOURCE_LABELS.direct };
+  }
+  if (host.includes("instagram.com") || host.includes("ig.me")) {
+    return { key: "instagram", label: KNOWN_SOURCE_LABELS.instagram };
+  }
+  if (host.includes("facebook.com") || host.includes("fb.com") || host.includes("fb.me")) {
+    return { key: "facebook", label: KNOWN_SOURCE_LABELS.facebook };
+  }
+  if (host.includes("tiktok.com")) {
+    return { key: "tiktok", label: KNOWN_SOURCE_LABELS.tiktok };
+  }
+  if (host.includes("youtube.com") || host.includes("youtu.be")) {
+    return { key: "youtube", label: KNOWN_SOURCE_LABELS.youtube };
+  }
+  if (host.includes("spotify.com")) {
+    return { key: "spotify", label: KNOWN_SOURCE_LABELS.spotify };
+  }
+  if (host === "t.co" || host.includes("twitter.com") || host === "x.com" || host.endsWith(".x.com")) {
+    return { key: "twitter", label: KNOWN_SOURCE_LABELS.twitter };
+  }
+  if (host.includes("reddit.com") || host.includes("redd.it")) {
+    return { key: "reddit", label: KNOWN_SOURCE_LABELS.reddit };
+  }
+  if (host.includes("snapchat.com")) {
+    return { key: "snap", label: KNOWN_SOURCE_LABELS.snap };
+  }
+  if (host.includes("google.")) {
+    return { key: "google", label: KNOWN_SOURCE_LABELS.google };
+  }
+  return { key: host, label: host };
+}
+
+function platformDisplayLabel(rawPlatform: string): string {
+  const key = rawPlatform.trim().toLowerCase() as Platform;
+  if (key && key !== "other" && key in platformLabels) {
+    return platformLabels[key];
+  }
+  if (key === "other" || !key) return "Other DSP";
+  return key.charAt(0).toUpperCase() + key.slice(1);
+}
+
+interface RawSankeyRow {
+  click_network: string;
+  utm_source: string;
+  referrer: string;
+  utm_campaign: string;
+  campaign_id: string;
+  country: string;
+  kind: string;
+  platform: string;
+  handoff_status: string;
+  audio_played: number;
+  cnt: number;
+}
+
+interface RawSankeyNodeMeta {
+  id: string;
+  column: 0 | 1 | 2 | 3;
+  label: string;
+  filterKey?: "source" | "campaign" | "country" | "platform";
+  filterValue?: string;
+}
+
+export async function getAttributionSankey(
+  env: RuntimeEnv,
+  linkId: string,
+  days: number,
+  filters?: AnalyticsFilters
+): Promise<AttributionSankeyData> {
+  const startDay = startDayForRange(days);
+  const filter = buildFilterClauses(filters);
+  const result = await env.DB.prepare(
     `SELECT
-       COALESCE(SUM(CASE WHEN m.kind = 'view' THEN 1 ELSE 0 END), 0) AS landingHits,
-       COALESCE(SUM(CASE WHEN m.kind = 'view' AND m.qualified = 1 THEN 1 ELSE 0 END), 0) AS verifiedViews,
-       COALESCE(SUM(CASE WHEN (m.kind = 'audio_play' OR m.audio_played = 1) AND (m.kind NOT IN ('view', 'click', 'presave') OR m.qualified = 1) THEN 1 ELSE 0 END), 0) AS audioPlays,
-       COALESCE(SUM(CASE WHEN m.kind IN ('click', 'presave') AND m.qualified = 1 THEN 1 ELSE 0 END), 0) AS qualifiedTaps,
-       COALESCE(SUM(CASE WHEN m.handoff_status = 'app_opened' AND (m.kind NOT IN ('view', 'click', 'presave') OR m.qualified = 1) THEN 1 ELSE 0 END), 0) AS appHandoffs,
-       COALESCE(SUM(CASE WHEN (m.kind = 'presave' AND m.qualified = 1) OR m.kind = 'subscribe' THEN 1 ELSE 0 END), 0) AS presaves,
-       COALESCE(AVG(CASE WHEN m.dwell_ms > 0 AND (m.kind NOT IN ('view', 'click', 'presave') OR m.qualified = 1) THEN m.dwell_ms END), 0) AS avgDwellMs,
-       COALESCE(AVG(CASE WHEN m.intent_score > 0 AND (m.kind NOT IN ('view', 'click', 'presave') OR m.qualified = 1) THEN m.intent_score END), 0) AS avgIntentScore,
-       COUNT(DISTINCT CASE WHEN m.visitor_hash != '' AND (m.kind NOT IN ('view', 'click', 'presave') OR m.qualified = 1) THEN m.visitor_hash END) AS totalVisitors,
-       COUNT(DISTINCT CASE WHEN m.visitor_hash != '' AND COALESCE(v.releases_count, 1) > 1 AND (m.kind NOT IN ('view', 'click', 'presave') OR m.qualified = 1) THEN m.visitor_hash END) AS repeatFans
-     FROM metric_events m
-     LEFT JOIN visitors v ON v.visitor_hash = m.visitor_hash
-     WHERE m.link_id = ? AND m.day >= ?${filter.sql}`
+       click_network,
+       utm_source,
+       referrer,
+       utm_campaign,
+       campaign_id,
+       country,
+       kind,
+       platform,
+       handoff_status,
+       audio_played,
+       COUNT(*) AS cnt
+     FROM metric_events
+     WHERE link_id = ? AND day >= ? AND (kind NOT IN ('view', 'click', 'presave') OR qualified = 1)${filter.sql}
+     GROUP BY click_network, utm_source, referrer, utm_campaign, campaign_id, country, kind, platform, handoff_status, audio_played`
   )
     .bind(linkId, startDay, ...filter.bindings)
-    .first<{
+    .all<RawSankeyRow>();
+
+  const rows = result.results ?? [];
+  if (rows.length === 0) {
+    return { nodes: [], links: [], totalEvents: 0 };
+  }
+
+  const colNodes: Array<Map<string, RawSankeyNodeMeta & { value: number }>> = [
+    new Map(),
+    new Map(),
+    new Map(),
+    new Map()
+  ];
+
+  const mapped: Array<{ ids: [string, string, string, string]; cnt: number }> = [];
+  let totalEvents = 0;
+
+  const touchNode = (meta: RawSankeyNodeMeta, cnt: number) => {
+    const map = colNodes[meta.column];
+    const existing = map.get(meta.id);
+    if (existing) {
+      existing.value += cnt;
+      if (existing.filterValue && existing.label === existing.filterValue && meta.label !== meta.filterValue) {
+        existing.label = meta.label;
+      }
+    } else {
+      map.set(meta.id, { ...meta, value: cnt });
+    }
+  };
+
+  for (const row of rows) {
+    const cnt = Number(row.cnt ?? 0);
+    if (cnt <= 0) continue;
+    totalEvents += cnt;
+
+    // Column 0: Channel / Source
+    const src = normalizeTrafficSource(row);
+    const n0: RawSankeyNodeMeta = {
+      id: `col0:${src.key}`,
+      column: 0,
+      label: src.label,
+      filterKey: "source",
+      filterValue: src.key
+    };
+
+    // Column 1: Campaign / Market
+    const utmCampaign = (row.utm_campaign ?? "").trim();
+    const campaignId = (row.campaign_id ?? "").trim();
+    const country = (row.country ?? "").trim().toUpperCase();
+    let n1: RawSankeyNodeMeta;
+    if (utmCampaign || campaignId) {
+      const filterValue = campaignId || utmCampaign;
+      const numericUtm = /^\d{5,}$/.test(utmCampaign);
+      const label = utmCampaign && !numericUtm ? utmCampaign : filterValue;
+      n1 = {
+        id: `col1:campaign:${filterValue}`,
+        column: 1,
+        label,
+        filterKey: "campaign",
+        filterValue
+      };
+    } else if (country) {
+      n1 = {
+        id: `col1:country:${country}`,
+        column: 1,
+        label: `${country} Market`,
+        filterKey: "country",
+        filterValue: country
+      };
+    } else {
+      n1 = {
+        id: "col1:market:unknown",
+        column: 1,
+        label: "Unknown Market"
+      };
+    }
+
+    // Column 2: DSP Destination
+    const kind = (row.kind ?? "").trim().toLowerCase();
+    const platform = (row.platform ?? "").trim().toLowerCase();
+    const audioPlayed = Number(row.audio_played ?? 0) === 1;
+    let n2: RawSankeyNodeMeta;
+    if ((kind === "click" || kind === "presave") && platform) {
+      n2 = {
+        id: `col2:platform:${platform}`,
+        column: 2,
+        label: platformDisplayLabel(platform),
+        filterKey: "platform",
+        filterValue: platform
+      };
+    } else if (kind === "click" || kind === "presave") {
+      n2 = {
+        id: "col2:platform:other",
+        column: 2,
+        label: "Other DSP"
+      };
+    } else if (kind === "subscribe") {
+      n2 = platform
+        ? {
+            id: `col2:platform:${platform}`,
+            column: 2,
+            label: platformDisplayLabel(platform),
+            filterKey: "platform",
+            filterValue: platform
+          }
+        : {
+            id: "col2:email_signup",
+            column: 2,
+            label: "Email Signup"
+          };
+    } else if (audioPlayed || kind === "audio_play") {
+      n2 = {
+        id: "col2:audio_preview",
+        column: 2,
+        label: "Audio Preview"
+      };
+    } else {
+      n2 = {
+        id: "col2:view_only",
+        column: 2,
+        label: "Page View Only"
+      };
+    }
+
+    // Column 3: Verified Outcome
+    const handoff = (row.handoff_status ?? "").trim().toLowerCase();
+    let n3: RawSankeyNodeMeta;
+    if (kind === "presave" || kind === "subscribe") {
+      n3 = { id: "col3:presave", column: 3, label: "Pre-Save / Signup" };
+    } else if (kind === "click" && handoff === "app_opened") {
+      n3 = { id: "col3:app_handoff", column: 3, label: "App Handoff Confirmed" };
+    } else if (kind === "click" && handoff === "bounced") {
+      n3 = { id: "col3:app_bounce", column: 3, label: "App Bounce (<5s)" };
+    } else if (kind === "click") {
+      n3 = { id: "col3:web_redirect", column: 3, label: "DSP Web Redirect" };
+    } else if (audioPlayed || kind === "audio_play") {
+      n3 = { id: "col3:audio_previewed", column: 3, label: "Audio Previewed" };
+    } else {
+      n3 = { id: "col3:viewed_only", column: 3, label: "Viewed (No Tap)" };
+    }
+
+    touchNode(n0, cnt);
+    touchNode(n1, cnt);
+    touchNode(n2, cnt);
+    touchNode(n3, cnt);
+    mapped.push({ ids: [n0.id, n1.id, n2.id, n3.id], cnt });
+  }
+
+  // Bucket long-tail nodes beyond top 6 per column into "Other"
+  const MAX_NODES_PER_COL = 6;
+  const keptIds: Array<Set<string>> = [];
+  const finalNodes: SankeyNode[] = [];
+
+  for (let col = 0; col < 4; col += 1) {
+    const sorted = [...colNodes[col].values()].sort((a, b) => b.value - a.value || a.label.localeCompare(b.label));
+    const keep = sorted.slice(0, MAX_NODES_PER_COL);
+    const tail = sorted.slice(MAX_NODES_PER_COL);
+    keptIds.push(new Set(keep.map((node) => node.id)));
+    for (const node of keep) {
+      finalNodes.push({
+        id: node.id,
+        column: node.column,
+        label: node.label,
+        value: node.value,
+        ...(node.filterKey ? { filterKey: node.filterKey, filterValue: node.filterValue } : {})
+      });
+    }
+    if (tail.length > 0) {
+      const otherValue = tail.reduce((sum, node) => sum + node.value, 0);
+      finalNodes.push({
+        id: `col${col}:other`,
+        column: col as 0 | 1 | 2 | 3,
+        label: "Other",
+        value: otherValue
+      });
+    }
+  }
+
+  const edgeMap = new Map<string, { source: string; target: string; value: number }>();
+  const addEdge = (source: string, target: string, cnt: number) => {
+    const key = `${source}\u0000${target}`;
+    const existing = edgeMap.get(key);
+    if (existing) {
+      existing.value += cnt;
+    } else {
+      edgeMap.set(key, { source, target, value: cnt });
+    }
+  };
+
+  for (const entry of mapped) {
+    const resolved = entry.ids.map((id, col) => (keptIds[col].has(id) ? id : `col${col}:other`));
+    addEdge(resolved[0], resolved[1], entry.cnt);
+    addEdge(resolved[1], resolved[2], entry.cnt);
+    addEdge(resolved[2], resolved[3], entry.cnt);
+  }
+
+  const links: SankeyLink[] = [...edgeMap.values()].sort((a, b) => b.value - a.value);
+  return { nodes: finalNodes, links, totalEvents };
+}
+
+const SOURCE_KEY_SQL = `CASE
+  WHEN click_network = 'meta' OR LOWER(utm_source) IN ('meta', 'meta_ads', 'fb_ads', 'facebook_ads', 'ig_ads') THEN 'meta'
+  WHEN click_network = 'tiktok' OR LOWER(utm_source) IN ('tiktok', 'tiktok_ads', 'tt') THEN 'tiktok'
+  WHEN click_network = 'google' OR LOWER(utm_source) IN ('google', 'google_ads', 'adwords', 'gads') THEN 'google'
+  WHEN click_network = 'snap' OR LOWER(utm_source) IN ('snap', 'snapchat', 'snap_ads') THEN 'snap'
+  WHEN click_network = 'reddit' OR LOWER(utm_source) IN ('reddit', 'reddit_ads') THEN 'reddit'
+  WHEN LOWER(utm_source) IN ('instagram', 'ig') THEN 'instagram'
+  WHEN LOWER(utm_source) IN ('facebook', 'fb') THEN 'facebook'
+  WHEN LOWER(utm_source) IN ('youtube', 'yt') THEN 'youtube'
+  WHEN LOWER(utm_source) = 'spotify' THEN 'spotify'
+  WHEN LOWER(utm_source) IN ('twitter', 'x', 't.co') THEN 'twitter'
+  WHEN LOWER(utm_source) = 'direct' THEN 'direct'
+  WHEN utm_source != '' THEN LOWER(utm_source)
+  WHEN referrer = '' THEN 'direct'
+  WHEN LOWER(referrer) LIKE '%instagram.com%' OR LOWER(referrer) LIKE '%ig.me%' THEN 'instagram'
+  WHEN LOWER(referrer) LIKE '%facebook.com%' OR LOWER(referrer) LIKE '%fb.com%' OR LOWER(referrer) LIKE '%fb.me%' THEN 'facebook'
+  WHEN LOWER(referrer) LIKE '%tiktok.com%' THEN 'tiktok'
+  WHEN LOWER(referrer) LIKE '%youtube.com%' OR LOWER(referrer) LIKE '%youtu.be%' THEN 'youtube'
+  WHEN LOWER(referrer) LIKE '%spotify.com%' THEN 'spotify'
+  WHEN LOWER(referrer) LIKE '%twitter.com%' OR LOWER(referrer) LIKE '%//t.co%' OR LOWER(referrer) LIKE '%//x.com%' OR LOWER(referrer) LIKE '%.x.com%' THEN 'twitter'
+  WHEN LOWER(referrer) LIKE '%reddit.com%' OR LOWER(referrer) LIKE '%redd.it%' THEN 'reddit'
+  WHEN LOWER(referrer) LIKE '%snapchat.com%' THEN 'snap'
+  WHEN LOWER(referrer) LIKE '%google.%' THEN 'google'
+  ELSE referrer
+END`;
+
+interface RawSourceFunnelAgg {
+  groupKey: string;
+  labelHint: string;
+  landingHits: number;
+  verifiedViews: number;
+  audioPlays: number;
+  qualifiedTaps: number;
+  appHandoffs: number;
+  presaves: number;
+  intentSum: number;
+  intentCount: number;
+  dwellSum: number;
+  dwellCount: number;
+  cleanEvents: number;
+  totalEvents: number;
+}
+
+export async function getSourceFunnelBreakdown(
+  env: RuntimeEnv,
+  linkId: string,
+  days: number,
+  filters?: AnalyticsFilters,
+  groupBy: FunnelGroupBy = "source"
+): Promise<SourceFunnelRow[]> {
+  const startDay = startDayForRange(days);
+  const filter = buildFilterClauses(filters);
+
+  let groupExpr: string;
+  let labelHintExpr = "''";
+  let extraWhere = "";
+  switch (groupBy) {
+    case "campaign":
+      groupExpr = "COALESCE(NULLIF(campaign_id, ''), NULLIF(utm_campaign, ''))";
+      labelHintExpr = "MAX(CASE WHEN utm_campaign != '' THEN utm_campaign ELSE '' END)";
+      extraWhere = " AND (campaign_id != '' OR utm_campaign != '')";
+      break;
+    case "ad":
+      groupExpr = "ad_id";
+      extraWhere = " AND ad_id != ''";
+      break;
+    case "placement":
+      groupExpr = "placement";
+      extraWhere = " AND placement != ''";
+      break;
+    case "country":
+      groupExpr = "UPPER(country)";
+      extraWhere = " AND country != ''";
+      break;
+    case "source":
+    default:
+      groupExpr = SOURCE_KEY_SQL;
+      labelHintExpr = "MAX(CASE WHEN utm_source != '' THEN utm_source ELSE '' END)";
+      break;
+  }
+
+  const limitClause = groupBy === "source" ? "" : " LIMIT 25";
+  const result = await env.DB.prepare(
+    `SELECT
+       ${groupExpr} AS groupKey,
+       ${labelHintExpr} AS labelHint,
+       COALESCE(SUM(CASE WHEN kind = 'view' THEN 1 ELSE 0 END), 0) AS landingHits,
+       COALESCE(SUM(CASE WHEN kind = 'view' AND qualified = 1 THEN 1 ELSE 0 END), 0) AS verifiedViews,
+       COALESCE(SUM(CASE WHEN (kind = 'audio_play' OR audio_played = 1) AND (kind NOT IN ('view', 'click', 'presave') OR qualified = 1) THEN 1 ELSE 0 END), 0) AS audioPlays,
+       COALESCE(SUM(CASE WHEN kind IN ('click', 'presave') AND qualified = 1 THEN 1 ELSE 0 END), 0) AS qualifiedTaps,
+       COALESCE(SUM(CASE WHEN handoff_status = 'app_opened' AND (kind NOT IN ('view', 'click', 'presave') OR qualified = 1) THEN 1 ELSE 0 END), 0) AS appHandoffs,
+       COALESCE(SUM(CASE WHEN (kind = 'presave' AND qualified = 1) OR kind = 'subscribe' THEN 1 ELSE 0 END), 0) AS presaves,
+       COALESCE(SUM(CASE WHEN intent_score > 0 AND (kind NOT IN ('view', 'click', 'presave') OR qualified = 1) THEN intent_score ELSE 0 END), 0) AS intentSum,
+       COALESCE(SUM(CASE WHEN intent_score > 0 AND (kind NOT IN ('view', 'click', 'presave') OR qualified = 1) THEN 1 ELSE 0 END), 0) AS intentCount,
+       COALESCE(SUM(CASE WHEN dwell_ms > 0 AND (kind NOT IN ('view', 'click', 'presave') OR qualified = 1) THEN dwell_ms ELSE 0 END), 0) AS dwellSum,
+       COALESCE(SUM(CASE WHEN dwell_ms > 0 AND (kind NOT IN ('view', 'click', 'presave') OR qualified = 1) THEN 1 ELSE 0 END), 0) AS dwellCount,
+       COALESCE(SUM(CASE WHEN traffic_quality = 'clean' OR traffic_quality = '' OR traffic_quality IS NULL THEN 1 ELSE 0 END), 0) AS cleanEvents,
+       COUNT(*) AS totalEvents
+     FROM metric_events
+     WHERE link_id = ? AND day >= ?${extraWhere}${filter.sql}
+     GROUP BY groupKey
+     ORDER BY qualifiedTaps DESC, verifiedViews DESC${limitClause}`
+  )
+    .bind(linkId, startDay, ...filter.bindings)
+    .all<RawSourceFunnelAgg>();
+
+  const rawRows = result.results ?? [];
+  const merged = new Map<
+    string,
+    {
+      key: string;
+      label: string;
       landingHits: number;
       verifiedViews: number;
       audioPlays: number;
       qualifiedTaps: number;
       appHandoffs: number;
       presaves: number;
-      avgDwellMs: number;
-      avgIntentScore: number;
-      totalVisitors: number;
-      repeatFans: number;
-    }>();
+      intentSum: number;
+      intentCount: number;
+      dwellSum: number;
+      dwellCount: number;
+      cleanEvents: number;
+      totalEvents: number;
+    }
+  >();
 
-  const totalVisitors = Number(row?.totalVisitors ?? 0);
-  const repeatFans = Number(row?.repeatFans ?? 0);
-  return {
-    landingHits: Number(row?.landingHits ?? 0),
-    verifiedViews: Number(row?.verifiedViews ?? 0),
-    audioPlays: Number(row?.audioPlays ?? 0),
-    qualifiedTaps: Number(row?.qualifiedTaps ?? 0),
-    appHandoffs: Number(row?.appHandoffs ?? 0),
-    presaves: Number(row?.presaves ?? 0),
-    avgDwellMs: Number(row?.avgDwellMs ?? 0),
-    avgIntentScore: Number(row?.avgIntentScore ?? 0),
-    repeatFanRate: totalVisitors > 0 ? repeatFans / totalVisitors : 0
-  };
+  for (const row of rawRows) {
+    const rawKey = (row.groupKey ?? "").trim();
+    if (!rawKey) continue;
+
+    let key = rawKey;
+    let label = rawKey;
+    if (groupBy === "source") {
+      if (/^https?:\/\//i.test(rawKey)) {
+        key = referrerHost(rawKey).toLowerCase();
+        label = sourceLabelForKey(key, key);
+      } else {
+        key = rawKey.toLowerCase();
+        label = sourceLabelForKey(key, row.labelHint || rawKey);
+      }
+    } else if (groupBy === "campaign") {
+      const hint = (row.labelHint ?? "").trim();
+      label = hint && !/^\d{5,}$/.test(hint) ? hint : rawKey;
+    }
+
+    const existing = merged.get(key);
+    if (existing) {
+      existing.landingHits += Number(row.landingHits ?? 0);
+      existing.verifiedViews += Number(row.verifiedViews ?? 0);
+      existing.audioPlays += Number(row.audioPlays ?? 0);
+      existing.qualifiedTaps += Number(row.qualifiedTaps ?? 0);
+      existing.appHandoffs += Number(row.appHandoffs ?? 0);
+      existing.presaves += Number(row.presaves ?? 0);
+      existing.intentSum += Number(row.intentSum ?? 0);
+      existing.intentCount += Number(row.intentCount ?? 0);
+      existing.dwellSum += Number(row.dwellSum ?? 0);
+      existing.dwellCount += Number(row.dwellCount ?? 0);
+      existing.cleanEvents += Number(row.cleanEvents ?? 0);
+      existing.totalEvents += Number(row.totalEvents ?? 0);
+    } else {
+      merged.set(key, {
+        key,
+        label,
+        landingHits: Number(row.landingHits ?? 0),
+        verifiedViews: Number(row.verifiedViews ?? 0),
+        audioPlays: Number(row.audioPlays ?? 0),
+        qualifiedTaps: Number(row.qualifiedTaps ?? 0),
+        appHandoffs: Number(row.appHandoffs ?? 0),
+        presaves: Number(row.presaves ?? 0),
+        intentSum: Number(row.intentSum ?? 0),
+        intentCount: Number(row.intentCount ?? 0),
+        dwellSum: Number(row.dwellSum ?? 0),
+        dwellCount: Number(row.dwellCount ?? 0),
+        cleanEvents: Number(row.cleanEvents ?? 0),
+        totalEvents: Number(row.totalEvents ?? 0)
+      });
+    }
+  }
+
+  return [...merged.values()]
+    .sort((a, b) => b.qualifiedTaps - a.qualifiedTaps || b.verifiedViews - a.verifiedViews)
+    .slice(0, 25)
+    .map((item) => ({
+      key: item.key,
+      label: item.label,
+      groupBy,
+      landingHits: item.landingHits,
+      verifiedViews: item.verifiedViews,
+      viewRate: item.landingHits > 0 ? item.verifiedViews / item.landingHits : 0,
+      audioPlays: item.audioPlays,
+      audioRate: item.verifiedViews > 0 ? item.audioPlays / item.verifiedViews : 0,
+      qualifiedTaps: item.qualifiedTaps,
+      tapCtr: item.verifiedViews > 0 ? item.qualifiedTaps / item.verifiedViews : 0,
+      appHandoffs: item.appHandoffs,
+      handoffRate: item.qualifiedTaps > 0 ? item.appHandoffs / item.qualifiedTaps : 0,
+      presaves: item.presaves,
+      avgIntentScore: item.intentCount > 0 ? item.intentSum / item.intentCount : 0,
+      avgDwellMs: item.dwellCount > 0 ? item.dwellSum / item.dwellCount : 0,
+      cleanShare: item.totalEvents > 0 ? item.cleanEvents / item.totalEvents : 0
+    }));
 }
 
 export async function getTrafficQualityBreakdown(
@@ -1079,7 +1824,7 @@ export async function getCatalogOverview(env: RuntimeEnv, days: number): Promise
          WHERE m.day >= ? AND m.country != ''
          GROUP BY m.country
          ORDER BY clicks DESC, views DESC
-         LIMIT 20`
+         LIMIT 100`
       )
         .bind(startDay)
         .all<RawGeoAggRow>(),
@@ -1113,7 +1858,7 @@ export async function getCatalogOverview(env: RuntimeEnv, days: number): Promise
          WHERE m.day >= ? AND m.city != ''
          GROUP BY m.country, m.region, m.city
          ORDER BY clicks DESC, views DESC
-         LIMIT 20`
+         LIMIT 60`
       )
         .bind(startDay)
         .all<RawGeoAggRow>(),

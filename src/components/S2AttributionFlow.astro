@@ -1,0 +1,320 @@
+---
+interface Props {
+  id?: string;
+}
+const { id = "s2AttributionFlow" } = Astro.props;
+---
+
+<section class="s2-card s2-attribution-flow" id={id} aria-label="4-column attribution flow Sankey and source funnel matrix">
+  <div class="s2-card-head">
+    <div>
+      <h2>Attribution Flow Sankey</h2>
+      <p class="s2-card-sub">
+        Channel / Source → Campaign / Market → DSP Destination → Verified Outcome. Hover any path to trace; click any node to cross-filter.
+      </p>
+    </div>
+    <span class="badge informative" id="s2SankeyTotalBadge">Loading flow…</span>
+  </div>
+
+  <div class="s2-sankey-wrap" id="s2SankeyWrap">
+    <div class="s2-sankey-canvas" id="s2SankeyCanvas">
+      <div class="s2-skeleton" style="height:20rem"></div>
+    </div>
+    <div class="s2-sankey-tooltip" id="s2SankeyTooltip" hidden></div>
+  </div>
+
+  <div class="s2-matrix-block">
+    <div class="s2-card-head s2-matrix-head">
+      <div>
+        <h3>Source-vs-Source Attribution Funnel Matrix</h3>
+        <p class="s2-card-sub">Compare real stage conversion rates, audio engagement, app handoffs, intent score, and Meta CPA side by side.</p>
+      </div>
+      <div class="s2-segmented" role="group" aria-label="Group attribution matrix by" id="s2FunnelGroupToggle">
+        <button type="button" class="s2-seg-btn is-active" data-funnel-group="source" aria-pressed="true">Channel</button>
+        <button type="button" class="s2-seg-btn" data-funnel-group="campaign" aria-pressed="false">Campaign</button>
+        <button type="button" class="s2-seg-btn" data-funnel-group="ad" aria-pressed="false">Ad</button>
+        <button type="button" class="s2-seg-btn" data-funnel-group="placement" aria-pressed="false">Placement</button>
+        <button type="button" class="s2-seg-btn" data-funnel-group="country" aria-pressed="false">Country</button>
+      </div>
+    </div>
+
+    <div class="admin-table-wrap s2-matrix-table-wrap">
+      <table class="s2-table s2-matrix-table">
+        <thead>
+          <tr>
+            <th id="s2MatrixGroupCol">Channel / Source</th>
+            <th class="num">Hits</th>
+            <th class="num">Views · %</th>
+            <th class="num">Audio · %</th>
+            <th class="num">Taps</th>
+            <th class="num">CTR</th>
+            <th class="num">Handoffs · %</th>
+            <th class="num">Intent</th>
+            <th class="num">Clean</th>
+            <th class="num">Spend</th>
+            <th class="num">CPA</th>
+          </tr>
+        </thead>
+        <tbody id="s2SourceMatrixBody">
+          <tr><td colspan="11" class="muted">Loading source attribution matrix…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<style>
+  .s2-attribution-flow {
+    display: grid;
+    gap: 1.25rem;
+  }
+
+  .s2-sankey-wrap {
+    position: relative;
+    border-radius: var(--s2-radius-control);
+    background: var(--s2-bg-inset);
+    border: 1px solid var(--s2-border);
+    padding: 0.75rem 0.65rem;
+    min-height: 14rem;
+    overflow: hidden;
+  }
+
+  .s2-sankey-canvas :global(svg.s2-sankey-svg) {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .s2-sankey-canvas :global(.s2-sankey-col-head) {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    fill: var(--s2-text-muted);
+  }
+
+  .s2-sankey-canvas :global(.s2-sankey-link) {
+    fill-opacity: 0.36;
+    transition: fill-opacity 150ms var(--s2-ease);
+    cursor: pointer;
+  }
+
+  .s2-sankey-canvas :global(svg.is-highlighting .s2-sankey-link) {
+    fill-opacity: 0.11;
+  }
+
+  .s2-sankey-canvas :global(svg.is-highlighting .s2-sankey-link.is-connected) {
+    fill-opacity: 0.68;
+  }
+
+  .s2-sankey-canvas :global(svg.is-highlighting .s2-sankey-link.is-primary) {
+    fill-opacity: 0.86;
+  }
+
+  .s2-sankey-canvas :global(.s2-sankey-node) {
+    transition: opacity 150ms var(--s2-ease);
+  }
+
+  .s2-sankey-canvas :global(.s2-sankey-node.is-filterable) {
+    cursor: pointer;
+  }
+
+  .s2-sankey-canvas :global(svg.is-highlighting .s2-sankey-node) {
+    opacity: 0.25;
+  }
+
+  .s2-sankey-canvas :global(svg.is-highlighting .s2-sankey-node.is-connected) {
+    opacity: 1;
+  }
+
+  .s2-sankey-canvas :global(.s2-sankey-node.is-active-filter rect) {
+    stroke: var(--s2-text-primary);
+    stroke-width: 2px;
+  }
+
+  .s2-sankey-canvas :global(.s2-sankey-node-label) {
+    font-size: 11px;
+    font-weight: 650;
+    fill: var(--s2-text-primary);
+    paint-order: stroke;
+    stroke: var(--s2-bg-inset);
+    stroke-width: 3.2px;
+    stroke-linejoin: round;
+    pointer-events: none;
+  }
+
+  .s2-sankey-canvas :global(.s2-sankey-node-val) {
+    font-size: 9.5px;
+    font-weight: 600;
+    fill: var(--s2-text-secondary);
+    font-variant-numeric: tabular-nums;
+    paint-order: stroke;
+    stroke: var(--s2-bg-inset);
+    stroke-width: 2.6px;
+    pointer-events: none;
+  }
+
+  .s2-sankey-canvas :global(.s2-sankey-empty) {
+    padding: 1.35rem 1rem;
+    text-align: center;
+  }
+
+  .s2-sankey-canvas :global(.s2-sankey-empty-cols) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+  }
+
+  .s2-sankey-canvas :global(.s2-sankey-empty-col) {
+    display: grid;
+    gap: 0.2rem;
+    padding: 0.65rem 0.85rem;
+    border-radius: 10px;
+    background: var(--s2-bg-layer-1);
+    border: 1px dashed var(--s2-border-strong);
+    text-align: left;
+    min-width: 10.5rem;
+  }
+
+  .s2-sankey-canvas :global(.s2-sankey-empty-col strong) {
+    font-size: 0.78rem;
+    color: var(--s2-text-primary);
+  }
+
+  .s2-sankey-canvas :global(.s2-sankey-empty-col span) {
+    font-size: 0.71rem;
+    color: var(--s2-text-muted);
+  }
+
+  .s2-sankey-canvas :global(.s2-sankey-empty-arrow) {
+    color: var(--s2-text-muted);
+    font-weight: 700;
+  }
+
+  .s2-sankey-tooltip {
+    position: absolute;
+    z-index: 12;
+    pointer-events: none;
+    min-width: 13rem;
+    padding: 0.65rem 0.8rem;
+    border-radius: 10px;
+    background: var(--s2-bg-elevated);
+    border: 1px solid var(--s2-border-strong);
+    box-shadow: var(--s2-shadow-pop);
+    color: var(--s2-text-primary);
+    font-size: 0.76rem;
+  }
+
+  .s2-sankey-tooltip :global(.s2-tip-title) {
+    font-weight: 700;
+    margin-bottom: 0.35rem;
+    font-size: 0.82rem;
+  }
+
+  .s2-sankey-tooltip :global(.s2-tip-hint) {
+    margin-top: 0.4rem;
+    padding-top: 0.35rem;
+    border-top: 1px solid var(--s2-border);
+    font-size: 0.71rem;
+    font-weight: 600;
+    color: var(--s2-accent-hover);
+  }
+
+  .s2-matrix-block {
+    display: grid;
+    gap: 0.75rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--s2-border);
+  }
+
+  .s2-matrix-head {
+    margin-bottom: 0;
+  }
+
+  .s2-matrix-table-wrap {
+    border: 1px solid var(--s2-border);
+    border-radius: var(--s2-radius-control);
+    overflow-x: auto;
+  }
+
+  .s2-matrix-table :global(tr.is-clickable) {
+    cursor: pointer;
+  }
+
+  .s2-matrix-table :global(tr.is-selected) {
+    background: var(--s2-accent-soft);
+  }
+
+  .s2-matrix-table :global(.s2-matrix-name) {
+    display: grid;
+    gap: 0.1rem;
+    max-width: 15rem;
+  }
+
+  .s2-matrix-table :global(.s2-matrix-name strong) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .s2-matrix-table :global(.s2-matrix-sub) {
+    font-size: 0.7rem;
+    color: var(--s2-text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .s2-matrix-table :global(.s2-spark-cell) {
+    display: inline-grid;
+    justify-items: end;
+    gap: 0.15rem;
+    min-width: 4.1rem;
+  }
+
+  .s2-matrix-table :global(.s2-spark-pct) {
+    font-size: 0.69rem;
+    color: var(--s2-text-muted);
+  }
+
+  .s2-matrix-table :global(.s2-mini-track) {
+    width: 3.6rem;
+    height: 4px;
+    border-radius: 9999px;
+    background: var(--s2-bg-layer-2);
+    overflow: hidden;
+  }
+
+  .s2-matrix-table :global(.s2-mini-track > div) {
+    height: 100%;
+    border-radius: inherit;
+  }
+
+  .s2-matrix-table :global(.s2-intent-pill) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 2rem;
+    padding: 0.12rem 0.45rem;
+    border-radius: 9999px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    background: var(--s2-bg-layer-2);
+    color: var(--s2-text-primary);
+  }
+
+  .s2-matrix-table :global(.s2-intent-pill.is-positive) {
+    background: var(--s2-positive-soft);
+    color: var(--s2-positive);
+  }
+
+  .s2-matrix-table :global(.s2-intent-pill.is-accent) {
+    background: var(--s2-accent-soft);
+    color: var(--s2-accent-hover);
+  }
+
+  .s2-matrix-table :global(.s2-intent-pill.is-notice) {
+    background: var(--s2-notice-soft);
+    color: var(--s2-notice);
+  }
+</style>

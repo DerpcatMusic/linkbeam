@@ -7,6 +7,7 @@ import PlatformIcon from "@components/PlatformIcon.astro";
 import SettingsModal from "@components/SettingsModal.astro";
 import SubscriberManager from "@components/SubscriberManager.astro";
 import S2FunnelChart from "@components/S2FunnelChart.astro";
+import S2AttributionFlow from "@components/S2AttributionFlow.astro";
 import S2GeoExplorer from "@components/S2GeoExplorer.astro";
 import { getLinkById, listSubscribers } from "@lib/db";
 import { getRuntimeEnv, requireAdmin, publicBaseUrl } from "@lib/runtime";
@@ -193,8 +194,8 @@ const bootstrapJson = JSON.stringify({
       </nav>
 
       <div class="s2-workspace-main">
-        <!-- OVERVIEW PANEL -->
-        <div class="s2-panel-stack" data-s2-panel="overview">
+        <!-- OVERVIEW: VELOCITY -->
+        <div class="s2-panel-stack" data-s2-panels="overview">
           <section class="s2-card">
             <div class="s2-card-head">
               <div>
@@ -212,7 +213,25 @@ const bootstrapJson = JSON.stringify({
               <div class="s2-canvas-tooltip chart-tooltip" id="s2ChartTooltip" hidden></div>
             </div>
           </section>
+        </div>
 
+        <!-- REAL TAPERED CONVERSION FUNNEL + INTENT GAUGE (Overview & Audio/Funnel) -->
+        <div class="s2-panel-stack" data-s2-panels="overview funnel">
+          <S2FunnelChart />
+        </div>
+
+        <!-- REAL 4-COLUMN ATTRIBUTION SANKEY + SOURCE FUNNEL MATRIX (Overview & Attribution/Ads) -->
+        <div class="s2-panel-stack" data-s2-panels="overview attribution">
+          <S2AttributionFlow />
+        </div>
+
+        <!-- REAL NATURAL EARTH WORLD CHOROPLETH MAP + CITY EXPLORER (Overview & Geo/Cities) -->
+        <div class="s2-panel-stack" data-s2-panels="overview geo">
+          <S2GeoExplorer />
+        </div>
+
+        <!-- OVERVIEW: HEATMAP, DSP BREAKDOWN & DIRECT LINKS -->
+        <div class="s2-panel-stack" data-s2-panels="overview">
           <div class="s2-two-col">
             <section class="s2-card">
               <div class="s2-card-head">
@@ -258,14 +277,8 @@ const bootstrapJson = JSON.stringify({
           )}
         </div>
 
-        <!-- GEO & CITIES PANEL -->
-        <div class="s2-panel-stack" data-s2-panel="geo" hidden>
-          <S2GeoExplorer />
-        </div>
-
-        <!-- AUDIO & FUNNEL PANEL -->
-        <div class="s2-panel-stack" data-s2-panel="funnel" hidden>
-          <S2FunnelChart />
+        <!-- AUDIO & FUNNEL: DEVICES / BROWSERS / OS -->
+        <div class="s2-panel-stack" data-s2-panels="funnel" hidden>
           <div class="s2-three-col">
             <section class="s2-card">
               <div class="s2-card-head"><h3>Devices</h3></div>
@@ -282,8 +295,8 @@ const bootstrapJson = JSON.stringify({
           </div>
         </div>
 
-        <!-- ATTRIBUTION & ADS PANEL -->
-        <div class="s2-panel-stack" data-s2-panel="attribution" hidden>
+        <!-- ATTRIBUTION & ADS: CLOSED-LOOP STREAMS, META CAMPAIGNS & UTMS -->
+        <div class="s2-panel-stack" data-s2-panels="attribution" hidden>
           <section class="s2-card">
             <div class="s2-card-head">
               <div>

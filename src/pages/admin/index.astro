@@ -4,6 +4,7 @@ import Badge from "@components/Badge.astro";
 import Button from "@components/Button.astro";
 import Icon from "@components/Icon.astro";
 import SettingsModal from "@components/SettingsModal.astro";
+import S2GeoExplorer from "@components/S2GeoExplorer.astro";
 import { listLinks } from "@lib/db";
 import { getRuntimeEnv, publicBaseUrl, requireAdmin } from "@lib/runtime";
 import { isOnboardingCompleted } from "@lib/settings";
@@ -277,11 +278,11 @@ const fmt = (n: number) => n.toLocaleString("en-US");
       </>
     )}
 
-    <section class="s2-card global-markets" aria-label="Global geo and top markets">
-      <div class="s2-card-head">
+    <section class="s2-catalog-geo-stack" aria-label="Global geo and top markets">
+      <div class="s2-catalog-geo-bar">
         <div>
-          <h2>Global Geo & Top Markets</h2>
-          <p class="s2-card-sub" id="catalogGeoSubtitle">Cross-catalog performance across top countries, cities, and DSPs.</p>
+          <h2 class="s2-section-heading">Global Geo & Top Markets</h2>
+          <p class="s2-card-sub" id="catalogGeoSubtitle">Cross-catalog Natural Earth map across all releases, cities, and DSPs.</p>
         </div>
         <div class="s2-segmented" role="group" aria-label="Market window" id="catalogRangeToggle">
           <button type="button" class="s2-seg-btn" data-days="7" aria-pressed="false">7d</button>
@@ -290,38 +291,49 @@ const fmt = (n: number) => n.toLocaleString("en-US");
         </div>
       </div>
 
-      <div class="markets-grid" id="catalogMarketsGrid">
-        <div class="market-col">
-          <h3>Top Countries</h3>
-          <div class="market-list" id="globalCountriesList">
-            <div class="s2-skeleton market-skel"></div>
-            <div class="s2-skeleton market-skel"></div>
-            <div class="s2-skeleton market-skel"></div>
+      <S2GeoExplorer
+        id="catalogGeoExplorer"
+        title="Global Catalog Choropleth & City Map"
+        subtitle="Natural Earth 110m map across your entire catalog · Click any country to zoom in and filter catalog markets."
+        showRegionsTab={false}
+      />
+
+      <section class="s2-card global-markets">
+        <div class="markets-grid" id="catalogMarketsGrid">
+          <div class="market-col">
+            <h3 id="globalCountriesHeading">Top Countries</h3>
+            <div class="market-list" id="globalCountriesList">
+              <div class="s2-skeleton market-skel"></div>
+              <div class="s2-skeleton market-skel"></div>
+              <div class="s2-skeleton market-skel"></div>
+            </div>
+          </div>
+          <div class="market-col">
+            <h3 id="globalCitiesHeading">Top Cities</h3>
+            <div class="market-list" id="globalCitiesList">
+              <div class="s2-skeleton market-skel"></div>
+              <div class="s2-skeleton market-skel"></div>
+              <div class="s2-skeleton market-skel"></div>
+            </div>
+          </div>
+          <div class="market-col">
+            <h3>Top DSPs</h3>
+            <div class="market-list" id="globalDspsList">
+              <div class="s2-skeleton market-skel"></div>
+              <div class="s2-skeleton market-skel"></div>
+              <div class="s2-skeleton market-skel"></div>
+            </div>
           </div>
         </div>
-        <div class="market-col">
-          <h3>Top Cities</h3>
-          <div class="market-list" id="globalCitiesList">
-            <div class="s2-skeleton market-skel"></div>
-            <div class="s2-skeleton market-skel"></div>
-            <div class="s2-skeleton market-skel"></div>
-          </div>
-        </div>
-        <div class="market-col">
-          <h3>Top DSPs</h3>
-          <div class="market-list" id="globalDspsList">
-            <div class="s2-skeleton market-skel"></div>
-            <div class="s2-skeleton market-skel"></div>
-            <div class="s2-skeleton market-skel"></div>
-          </div>
-        </div>
-      </div>
+      </section>
     </section>
   </main>
 
   <SettingsModal />
 
   <script>
+    import { createGeoExplorer, countryFlag, getCountryName, type GeoRow } from "../../scripts/s2-geo-map";
+
     const searchInput = document.querySelector<HTMLInputElement>("#catalogSearch");
     const sortSelect = document.querySelector("#catalogSort") as HTMLSelectElement | null;
     const tbody = document.querySelector<HTMLTableSectionElement>("#catalogRows");
@@ -426,10 +438,13 @@ const fmt = (n: number) => n.toLocaleString("en-US");
       }
     });
 
-    // Async Global Geo & Top Markets hydration
+    // Async Global Geo & Top Markets hydration with REAL Natural Earth interactive world map
     interface MarketItem {
       country?: string;
+      region?: string;
       city?: string;
+      latitude?: number | null;
+      longitude?: number | null;
       platform?: string;
       label?: string;
       views?: number;
@@ -437,6 +452,13 @@ const fmt = (n: number) => n.toLocaleString("en-US");
       count?: number;
       ctr?: number;
       share?: number;
+      audioPlays?: number;
+      audioPlayRate?: number;
+      appHandoffs?: number;
+      handoffRate?: number;
+      topPlatform?: string;
+      topDsp?: string;
+      avgIntentScore?: number;
     }
 
     const DSP_COLORS: Record<string, string> = {
@@ -446,12 +468,37 @@ const fmt = (n: number) => n.toLocaleString("en-US");
       soundcloud: "#ff5500",
       bandcamp: "#1da0c3",
       deezer: "#a238ff",
-      tidal: "#00ffff",
+      tidal: "#00c8d7",
       amazon: "#00a8e1"
     };
 
     const esc = (v: unknown) =>
       String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+    let cachedCountries: GeoRow[] = [];
+    let cachedCities: GeoRow[] = [];
+    let cachedDsps: MarketItem[] = [];
+    let activeCountryFilter = "";
+    let activeCityFilter = "";
+
+    function toGeoRow(item: MarketItem): GeoRow {
+      return {
+        country: (item.country || "").toUpperCase(),
+        region: item.region,
+        city: item.city,
+        latitude: item.latitude ?? null,
+        longitude: item.longitude ?? null,
+        views: Number(item.views ?? 0),
+        clicks: Number(item.clicks ?? item.count ?? 0),
+        ctr: item.ctr,
+        audioPlays: item.audioPlays,
+        audioPlayRate: item.audioPlayRate,
+        appHandoffs: item.appHandoffs,
+        handoffRate: item.handoffRate,
+        topPlatform: item.topPlatform ?? item.topDsp,
+        avgIntentScore: item.avgIntentScore
+      };
+    }
 
     function renderMarketList(el: HTMLElement | null, items: MarketItem[], kind: "country" | "city" | "dsp") {
       if (!el) return;
@@ -461,10 +508,11 @@ const fmt = (n: number) => n.toLocaleString("en-US");
       }
       const maxVal = Math.max(1, ...items.map((i) => Number(i.clicks ?? i.count ?? i.views ?? 0)));
       el.innerHTML = items.slice(0, 8).map((item) => {
+        const code = (item.country || "").toUpperCase();
         const name = kind === "country"
-          ? (item.country || item.label || "Unknown")
+          ? (code ? `${countryFlag(code)} ${getCountryName(code)}` : item.label || "Unknown")
           : kind === "city"
-            ? (item.city ? `${item.city}${item.country ? `, ${item.country}` : ""}` : item.label || "Unknown")
+            ? (item.city ? `${item.city}${code ? `, ${code}` : ""}` : item.label || "Unknown")
             : (item.platform || item.label || "Other");
         const primary = Number(item.clicks ?? item.count ?? item.views ?? 0);
         const views = item.views !== undefined ? Number(item.views) : undefined;
@@ -475,7 +523,9 @@ const fmt = (n: number) => n.toLocaleString("en-US");
         const statText = views !== undefined && item.clicks !== undefined
           ? `${primary.toLocaleString()} taps · ${views > 0 ? ((primary / views) * 100).toFixed(0) : 0}% CTR`
           : `${primary.toLocaleString()}`;
-        return `<div class="market-item">
+        const clickAttr = kind === "country" && code ? `data-catalog-country="${esc(code)}"` : "";
+        const selectedClass = kind === "country" && activeCountryFilter === code ? "is-selected" : "";
+        return `<div class="market-item ${clickAttr ? "is-clickable" : ""} ${selectedClass}" ${clickAttr}>
           <div class="market-item-head">
             <span class="market-name">${esc(name)}</span>
             <span class="market-stat tabular-nums">${esc(statText)}</span>
@@ -485,27 +535,90 @@ const fmt = (n: number) => n.toLocaleString("en-US");
       }).join("");
     }
 
-    async function loadGlobalMarkets(days: number) {
+    function syncCatalogGeoPanels() {
       const countriesEl = document.querySelector<HTMLElement>("#globalCountriesList");
       const citiesEl = document.querySelector<HTMLElement>("#globalCitiesList");
       const dspsEl = document.querySelector<HTMLElement>("#globalDspsList");
+      const citiesHeading = document.querySelector<HTMLElement>("#globalCitiesHeading");
+
+      const filteredCities = activeCountryFilter
+        ? cachedCities.filter((c) => c.country === activeCountryFilter)
+        : cachedCities;
+
+      if (citiesHeading) {
+        citiesHeading.textContent = activeCountryFilter
+          ? `Top Cities · ${countryFlag(activeCountryFilter)} ${getCountryName(activeCountryFilter)}`
+          : "Top Cities";
+      }
+
+      renderMarketList(countriesEl, cachedCountries, "country");
+      renderMarketList(citiesEl, filteredCities, "city");
+      renderMarketList(dspsEl, cachedDsps, "dsp");
+
+      catalogGeoExplorer?.update(
+        {
+          countries: cachedCountries,
+          regions: [],
+          cities: filteredCities
+        },
+        activeCountryFilter,
+        activeCityFilter
+      );
+    }
+
+    const catalogGeoRoot = document.querySelector<HTMLElement>("#catalogGeoExplorer");
+    const catalogGeoExplorer = catalogGeoRoot
+      ? createGeoExplorer(catalogGeoRoot, {
+          onSelectCountry: (country) => {
+            activeCountryFilter = country.toUpperCase();
+            activeCityFilter = "";
+            syncCatalogGeoPanels();
+          },
+          onSelectCity: (city, country) => {
+            if (country) activeCountryFilter = country.toUpperCase();
+            activeCityFilter = city;
+            syncCatalogGeoPanels();
+          },
+          onReset: () => {
+            activeCountryFilter = "";
+            activeCityFilter = "";
+            syncCatalogGeoPanels();
+          }
+        })
+      : null;
+
+    document.querySelector("#globalCountriesList")?.addEventListener("click", (ev) => {
+      const row = (ev.target as Element).closest<HTMLElement>("[data-catalog-country]");
+      if (!row) return;
+      const code = (row.dataset.catalogCountry ?? "").toUpperCase();
+      activeCountryFilter = activeCountryFilter === code ? "" : code;
+      activeCityFilter = "";
+      syncCatalogGeoPanels();
+    });
+
+    async function loadGlobalMarkets(days: number) {
       const subtitleEl = document.querySelector<HTMLElement>("#catalogGeoSubtitle");
       try {
         const res = await fetch(`/api/admin/catalog-stats?days=${days}`, { credentials: "same-origin" });
         if (!res.ok) throw new Error("Unavailable");
         const data = (await res.json()) as { overview?: Record<string, unknown> };
         const ov = (data.overview ?? {}) as Record<string, any>;
-        const countries: MarketItem[] = ov.topCountries ?? ov.countries ?? [];
-        const cities: MarketItem[] = ov.topCities ?? ov.cities ?? [];
-        const dsps: MarketItem[] = ov.topPlatforms ?? ov.platforms ?? ov.topDsps ?? [];
-        renderMarketList(countriesEl, countries, "country");
-        renderMarketList(citiesEl, cities, "city");
-        renderMarketList(dspsEl, dsps, "dsp");
-        if (subtitleEl && ov.views !== undefined) {
-          subtitleEl.textContent = `Last ${days}d across all releases · ${Number(ov.views).toLocaleString()} views · ${Number(ov.clicks ?? 0).toLocaleString()} qualified taps`;
+        const rawCountries: MarketItem[] = ov.topCountries ?? ov.countries ?? [];
+        const rawCities: MarketItem[] = ov.topCities ?? ov.cities ?? [];
+        cachedCountries = rawCountries.map(toGeoRow);
+        cachedCities = rawCities.map(toGeoRow);
+        cachedDsps = ov.topPlatforms ?? ov.platforms ?? ov.topDsps ?? [];
+        syncCatalogGeoPanels();
+        const totalV = ov.totalViews ?? ov.views;
+        const totalC = ov.totalClicks ?? ov.clicks;
+        if (subtitleEl && totalV !== undefined) {
+          subtitleEl.textContent = `Last ${days}d across all releases · ${Number(totalV).toLocaleString()} views · ${Number(totalC ?? 0).toLocaleString()} qualified taps`;
         }
       } catch {
         const emptyMsg = '<p class="muted market-empty">Global market rollups will populate as traffic arrives.</p>';
+        const countriesEl = document.querySelector<HTMLElement>("#globalCountriesList");
+        const citiesEl = document.querySelector<HTMLElement>("#globalCitiesList");
+        const dspsEl = document.querySelector<HTMLElement>("#globalDspsList");
         if (countriesEl) countriesEl.innerHTML = emptyMsg;
         if (citiesEl) citiesEl.innerHTML = emptyMsg;
         if (dspsEl) dspsEl.innerHTML = emptyMsg;
@@ -671,6 +784,27 @@ const fmt = (n: number) => n.toLocaleString("en-US");
     color: var(--s2-negative);
   }
 
+  .s2-catalog-geo-stack {
+    display: grid;
+    gap: 0.85rem;
+  }
+
+  .s2-catalog-geo-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding-top: 0.35rem;
+  }
+
+  .s2-section-heading {
+    margin: 0;
+    font-size: 1.02rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+
   .markets-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
@@ -698,6 +832,21 @@ const fmt = (n: number) => n.toLocaleString("en-US");
   :global(.market-item) {
     display: grid;
     gap: 0.25rem;
+    padding: 0.2rem 0.35rem;
+    border-radius: 7px;
+    transition: background-color 120ms var(--s2-ease);
+  }
+
+  :global(.market-item.is-clickable) {
+    cursor: pointer;
+  }
+
+  :global(.market-item.is-clickable:hover) {
+    background: var(--s2-bg-layer-2);
+  }
+
+  :global(.market-item.is-selected) {
+    background: var(--s2-accent-soft);
   }
 
   :global(.market-item-head) {
